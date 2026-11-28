@@ -154,7 +154,8 @@ pub async fn run(
             let allowed = prompt_approval(&request, err);
             let reply = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.approve")
                 .with("approvalId", json!(approval_id))
-                .with("decision", json!(if allowed { "allow" } else { "deny" }));
+                .with("decision", json!(if allowed { "allow" } else { "deny" }))
+                .with("workspaceKey", json!(workspace_key));
             let response = client
                 .call_with_events(&reply, |event| render.apply(&event, out, err))
                 .await?;
@@ -173,7 +174,8 @@ pub async fn run(
                         Some(text) => Value::String(text),
                         None => Value::Null,
                     },
-                );
+                )
+                .with("workspaceKey", json!(workspace_key));
             let response = client
                 .call_with_events(&reply, |event| render.apply(&event, out, err))
                 .await?;

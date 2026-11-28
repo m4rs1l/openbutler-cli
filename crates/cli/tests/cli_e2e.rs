@@ -329,6 +329,25 @@ where
         }
         for frame in decoder.append(&buffer[..read]).unwrap() {
             let request: DaemonRequest = serde_json::from_slice(&frame).unwrap();
+            // These three actions are session-bound: the host gates each on the
+            // binding key, so a client that omits it is refused in production
+            // and this fake refuses it the same way. (`stop` sits in the host's
+            // top set and needs no binding.)
+            if matches!(
+                request.action.as_str(),
+                "session.send" | "session.approve" | "session.answer"
+            ) {
+                let key = request
+                    .payload
+                    .get("workspaceKey")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                assert!(
+                    !key.is_empty(),
+                    "{} must carry the workspaceKey",
+                    request.action
+                );
+            }
             let step = steps
                 .get(index)
                 .unwrap_or_else(|| panic!("unexpected request #{index}: {}", request.action));
@@ -624,6 +643,70 @@ async fn a_run_streams_the_answer_and_exits_cleanly() {
         err.is_empty(),
         "stderr stays quiet: {}",
         String::from_utf8_lossy(&err)
+    );
+}
+
+#[tokio::test]
+async fn a_run_answers_an_approval_on_the_bound_workspace() {
+    let dir = unique_dir("run-approval");
+    // The host publishes the pending approval in a run-state patch; the
+    // client answers over the same connection and must name its binding.
+    let mut asking = patch_event(false, &[]);
+    {
+        let patch = asking
+            .get_mut("patch")
+            .expect("the patch event carries its patch");
+        patch["busy"] = json!(true);
+        patch["runningTurnId"] = json!("turn-1");
+        patch["pendingApprovalId"] = json!("apv-1");
+        patch["pendingApproval"] = json!({
+            "requestId": "call-1",
+            "providerId": "host",
+            "name": "execute_command",
+            "input": { "command": "echo hi" },
+            "effect": {
+                "change": "execute",
+                "data": "local",
+                "network": "none",
+                "reversible": "full",
+                "outbound": "none"
+            }
+        });
+    }
+    let steps = vec![
+        Step {
+            action: "attach",
+            result: attach_fixture(),
+            error: None,
+            events: vec![busy_event()],
+        },
+        Step {
+            action: "session.send",
+            result: json!({ "accepted": true }),
+            error: None,
+            events: vec![asking],
+        },
+        Step {
+            action: "session.approve",
+            result: json!({ "ok": true }),
+            error: None,
+            events: vec![patch_event(false, &[])],
+        },
+    ];
+    let _server = serve_steps(&dir, steps);
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut options = openbutler_cli::commands::run::RunOptions::new("run something");
+    options.start_timeout = Duration::from_secs(30);
+    openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect("the turn settles after the answer");
+
+    let stderr = String::from_utf8_lossy(&err);
+    assert!(
+        stderr.contains("needs approval"),
+        "the prompt ran: {stderr}"
     );
 }
 
