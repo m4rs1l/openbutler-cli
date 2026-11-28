@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-11-28
+
+### Fixed
+
+- `openbutler run` names its binding when it answers an approval or a
+  question. Those two requests carried no `workspaceKey` although the host
+  gates every session-bound action on it, so approving a tool call answered
+  "workspaceKey must be a non-empty string under 32768 bytes" and the turn
+  was lost. The end-to-end harness now refuses any scripted send, approve
+  or answer that omits the binding, which is how the gap surfaced.
+
 ## [0.0.8] - 2026-11-28
 
 ### Removed
