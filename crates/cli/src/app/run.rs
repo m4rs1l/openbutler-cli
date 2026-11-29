@@ -1,15 +1,16 @@
-//! The terminal loop: raw mode, an inline surface, keys in and frames out.
+//! The terminal loop: raw mode, the whole screen, keys in and frames out.
 //! It owns the terminal; it holds no state of its own.
 
 use std::io::{self, IsTerminal};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
 use openbutler_protocol::screen::Tone;
 use ratatui::Terminal;
-use ratatui::TerminalOptions;
-use ratatui::Viewport;
 use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -25,16 +26,6 @@ use super::{frame, mock};
 pub const TTY_REFUSAL: &str =
     "openbutler needs an interactive terminal. Run it from a real terminal.";
 
-/// The live surface's row budget: the last rows stay with the composer
-/// while the transcript above them belongs to the terminal's own
-/// scrollback.
-fn surface_rows() -> u16 {
-    let height = crossterm::terminal::size()
-        .map(|(_, rows)| rows)
-        .unwrap_or(24);
-    height.saturating_sub(2).clamp(12, 24)
-}
-
 /// Runs the interactive session until the user quits.
 pub async fn run() -> Result<(), CliError> {
     if !std::io::stdout().is_terminal() {
@@ -42,8 +33,11 @@ pub async fn run() -> Result<(), CliError> {
     }
     let mut app = mock::app();
     enable_raw_mode().map_err(io_fault)?;
+    execute!(std::io::stdout(), EnterAlternateScreen).map_err(io_fault)?;
     let outcome = run_loop(&mut app).await;
+    // The terminal is restored on every path, a failure included.
     let _ = disable_raw_mode();
+    let _ = execute!(std::io::stdout(), LeaveAlternateScreen);
     outcome
 }
 
@@ -52,11 +46,7 @@ fn io_fault(error: io::Error) -> CliError {
 }
 
 async fn run_loop(app: &mut App) -> Result<(), CliError> {
-    let backend = CrosstermBackend::new(std::io::stdout());
-    let options = TerminalOptions {
-        viewport: Viewport::Inline(surface_rows()),
-    };
-    let mut terminal = Terminal::with_options(backend, options).map_err(io_fault)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(io_fault)?;
     loop {
         terminal.draw(|frame| draw(frame, app)).map_err(io_fault)?;
         if app.quit {
@@ -85,26 +75,20 @@ async fn run_loop(app: &mut App) -> Result<(), CliError> {
     }
 }
 
-fn draw(frame: &mut ratatui::Frame<'_>, app: &App) {
-    let area = frame.area();
-    let width = area.width as usize;
-    let built = frame::frame(app, width);
-    let height = area.height as usize;
-    let start = built.lines.len().saturating_sub(height);
+fn draw(term: &mut ratatui::Frame<'_>, app: &App) {
+    let area = term.area();
+    let built = frame::frame(app, area.width as usize, area.height as usize);
     let lines: Vec<Line<'_>> = built
         .lines
         .iter()
-        .skip(start)
         .map(|line| Line::from(Span::styled(line.text.clone(), style(line.tone))))
         .collect();
-    frame.render_widget(Paragraph::new(lines), area);
+    term.render_widget(Paragraph::new(lines), area);
     if let Some(cursor) = built.cursor {
-        let row = cursor.row.saturating_sub(start);
-        if row < height {
-            frame.set_cursor_position((
-                area.x + u16::try_from(cursor.column).unwrap_or(0),
-                area.y + u16::try_from(row).unwrap_or(0),
-            ));
+        let column = u16::try_from(cursor.column).unwrap_or(0);
+        let row = u16::try_from(cursor.row).unwrap_or(0);
+        if column < area.width && row < area.height {
+            term.set_cursor_position((area.x + column, area.y + row));
         }
     }
 }
