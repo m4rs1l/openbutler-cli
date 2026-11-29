@@ -1665,15 +1665,15 @@ async fn daemon_start_no_listen_clears_the_preference() {
     assert!(payloads[0]["listen"].is_null());
 }
 
-/// `openbutler tui` refuses without a terminal before touching one, and the
-/// refusal is the command's own sentence (no half-open alternate screen).
+/// The interactive surface refuses to open a terminal when stdout is not
+/// one, and the refusal is the command's own sentence (no half-open
+/// alternate screen).
 #[tokio::test]
-async fn tui_refuses_without_a_terminal() {
-    let dir = unique_dir("tui-guard");
-    let error = execute(Command::Tui, &dir).await.unwrap_err();
+async fn the_interactive_surface_refuses_without_a_terminal() {
+    let error = openbutler_cli::app::run().await.unwrap_err();
     match error {
         CliError::Answer(message) => {
-            assert_eq!(message, openbutler_cli::tui::TTY_REFUSAL);
+            assert_eq!(message, openbutler_cli::app::TTY_REFUSAL);
         }
         other => panic!("expected the terminal refusal, got {other:?}"),
     }

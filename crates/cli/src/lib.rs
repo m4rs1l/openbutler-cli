@@ -4,17 +4,17 @@
 //! envelopes from `openbutler-protocol`, and renders the state the daemon
 //! computed. No rule, filter, or count is produced here.
 
+pub mod app;
 pub mod autostart;
 pub mod client;
 pub mod commands;
 pub mod data_dir;
 pub mod remote;
-pub mod tui;
 pub mod ui;
 pub mod uninstall;
 
 use commands::run;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 use clap::Parser;
 
@@ -240,8 +240,6 @@ pub enum Command {
         #[arg(long, value_name = "PROVIDER/MODEL")]
         review_model: Option<String>,
     },
-    /// The interactive session (needs a real terminal).
-    Tui,
     /// Sign this client in to a host, or forget the stored backend.
     Connect {
         /// The host and port, e.g. 100.64.0.5:45280.
@@ -421,9 +419,6 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             )
             .await
         }
-        // The TUI owns the terminal; through this buffered path the guard
-        // fires first, so a non-terminal caller gets the refusal sentence.
-        Command::Tui => crate::tui::run(data_dir).await.map(|()| String::new()),
         Command::Connect {
             target,
             username,
@@ -522,6 +517,27 @@ pub fn main_entry() -> std::process::ExitCode {
     } else {
         cli.command
     };
+    // Bare `openbutler` on a terminal is the interactive surface; on a
+    // pipe or in CI it never opens one, so usage is all it prints.
+    if command.is_none() && std::io::stdout().is_terminal() {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                eprintln!("openbutler: cannot start the async runtime: {error}");
+                return std::process::ExitCode::from(1);
+            }
+        };
+        return match runtime.block_on(crate::app::run()) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("openbutler: {error}");
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
     let Some(command) = command else {
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
@@ -576,8 +592,6 @@ pub fn main_entry() -> std::process::ExitCode {
                         0
                     })
             }
-            // The TUI draws on the real terminal itself.
-            Command::Tui => crate::tui::run(&data_dir::data_dir()).await.map(|()| 0),
             other => {
                 let text = execute(other, &data_dir::data_dir()).await?;
                 println!("{text}");

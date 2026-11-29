@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bare command is the interactive surface. `openbutler` on a terminal
+  opens the session itself — a Claude Code-style inline screen: a welcome
+  box, a `>` composer, `● Tool(args)` lines with a `⎿` result branch,
+  numbered approval and question boxes, and one status row
+  (`? for shortcuts`, or `✻ Working… (esc to interrupt)` while a turn
+  runs). On a pipe it still prints usage and exits 2, so a script or a CI
+  job never ends up inside a terminal.
+- The `tui` subcommand is gone: there is one surface, not two.
+
+### Added
+
+- The screen is mock-fed while the look settles. State, layout and keys
+  live in `app::{model, frame, run}`; a frame is a pure function of
+  `(state, width)`, so the shape is pinned by tests and a preview test
+  instead of by running the binary, and changing the look changes one
+  file.
+
 ## [0.0.9] - 2026-11-28
 
 ### Fixed
