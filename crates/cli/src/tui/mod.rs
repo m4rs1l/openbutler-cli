@@ -186,7 +186,7 @@ async fn send(client: &mut Client, app: &mut App, text: String) -> Result<(), Cl
     }
     let request = DaemonRequest::new(id(), "session.send")
         .with("message", json!({ "text": text, "images": [] }))
-        .with("workspaceKey", json!(app.workspace_key));
+        .with("bindingKey", json!(app.binding_key));
     apply_with_events(client, app, request).await
 }
 
@@ -197,7 +197,7 @@ async fn approve(client: &mut Client, app: &mut App, allowed: bool) -> Result<()
     let request = DaemonRequest::new(id(), "session.approve")
         .with("approvalId", json!(approval_id))
         .with("decision", json!(if allowed { "allow" } else { "deny" }))
-        .with("workspaceKey", json!(app.workspace_key));
+        .with("bindingKey", json!(app.binding_key));
     apply_with_events(client, app, request).await
 }
 
@@ -214,7 +214,7 @@ async fn answer(client: &mut Client, app: &mut App, text: Option<String>) -> Res
                 None => serde_json::Value::Null,
             },
         )
-        .with("workspaceKey", json!(app.workspace_key));
+        .with("bindingKey", json!(app.binding_key));
     apply_with_events(client, app, request).await
 }
 

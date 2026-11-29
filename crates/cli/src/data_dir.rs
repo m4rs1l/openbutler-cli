@@ -7,15 +7,60 @@
 //! input. The pin tests keep this copy honest against the recorded
 //! platform vectors.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 /// Resolves the data directory: `OPENBUTLER_DATA_DIR` when set, otherwise
 /// the platform default.
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("OPENBUTLER_DATA_DIR").filter(|dir| !dir.is_empty()) {
-        return PathBuf::from(dir);
+    let dir = std::env::var_os("OPENBUTLER_DATA_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_data_dir);
+    canonical_absolute(&dir)
+}
+
+/// Produces a stable absolute path, canonicalizing every existing prefix.
+pub fn canonical_absolute(path: &Path) -> PathBuf {
+    let Ok(absolute) = std::path::absolute(path) else {
+        return path.to_path_buf();
+    };
+    if let Ok(canonical) = absolute.canonicalize() {
+        return without_windows_prefix(&canonical);
     }
-    default_data_dir()
+    let mut resolved = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::Normal(part) => {
+                let candidate = resolved.join(part);
+                resolved = without_windows_prefix(&candidate.canonicalize().unwrap_or(candidate));
+            }
+            Component::Prefix(_) | Component::RootDir => {
+                resolved.push(component.as_os_str());
+            }
+        }
+    }
+    without_windows_prefix(&resolved)
+}
+
+#[cfg(windows)]
+fn without_windows_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+#[cfg(not(windows))]
+fn without_windows_prefix(path: &Path) -> PathBuf {
+    path.to_path_buf()
 }
 
 fn default_data_dir() -> PathBuf {
@@ -47,4 +92,56 @@ fn home_dir() -> PathBuf {
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::canonical_absolute;
+    use std::path::Path;
+
+    #[test]
+    fn relative_and_missing_paths_resolve_to_one_absolute_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let resolved = canonical_absolute(Path::new("."));
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, canonical_absolute(&cwd));
+
+        let missing =
+            canonical_absolute(&cwd).join(format!("ob-cli-missing-{}", uuid::Uuid::new_v4()));
+        let requested = missing.join("nested").join("..").join("data");
+        assert_eq!(canonical_absolute(&requested), missing.join("data"));
+        assert!(
+            !missing.exists(),
+            "resolution must not create the directory"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_paths_use_the_normal_windows_spelling() {
+        let resolved = canonical_absolute(Path::new("."));
+        assert!(resolved.is_absolute());
+        assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_child_keeps_the_canonical_parent() {
+        let dir = std::env::temp_dir().join(format!("ob-cli-canonical-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        let link = dir.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        assert_eq!(
+            canonical_absolute(&link.join("missing")),
+            real.join("missing")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

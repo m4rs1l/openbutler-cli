@@ -68,7 +68,7 @@ pub async fn run(
             source,
         })?;
 
-    let workspace_key = attach.workspace_key.unwrap_or_default();
+    let binding_key = attach.binding_key.unwrap_or_default();
     let mut render = Render::default();
 
     // The start window opens before the send (the source starts it at
@@ -80,7 +80,7 @@ pub async fn run(
     // same shape its parseQueuedMessage expects.
     let send = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.send")
         .with("message", json!({ "text": options.request, "images": [] }))
-        .with("workspaceKey", json!(workspace_key));
+        .with("bindingKey", json!(binding_key));
     let response = tokio::time::timeout_at(
         start_deadline,
         client.call_with_events(&send, |event| {
@@ -155,7 +155,7 @@ pub async fn run(
             let reply = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.approve")
                 .with("approvalId", json!(approval_id))
                 .with("decision", json!(if allowed { "allow" } else { "deny" }))
-                .with("workspaceKey", json!(workspace_key));
+                .with("bindingKey", json!(binding_key));
             let response = client
                 .call_with_events(&reply, |event| render.apply(&event, out, err))
                 .await?;
@@ -175,7 +175,7 @@ pub async fn run(
                         None => Value::Null,
                     },
                 )
-                .with("workspaceKey", json!(workspace_key));
+                .with("bindingKey", json!(binding_key));
             let response = client
                 .call_with_events(&reply, |event| render.apply(&event, out, err))
                 .await?;

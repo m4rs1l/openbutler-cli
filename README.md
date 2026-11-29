@@ -44,7 +44,7 @@ looks for it.
 
 ```sh
 cargo build --release
-./target/release/openbutler --version      # openbutler 0.0.1 (cli)
+./target/release/openbutler --version      # openbutler 0.0.9 (cli)
 ```
 
 `openbutlerd` is built from the daemon repository; put the two binaries in the
@@ -76,21 +76,27 @@ openbutler connect --forget                   # back to the local host
 | Command | What it does |
 |---|---|
 | `status` | The host's report and screen |
-| `sessions [prune --older-than <window>]` | Saved sessions, or prune them |
+| `sessions [search "<keywords>"] [prune --older-than <window>]` | Saved sessions, transcript search, or retention |
 | `run <request>` | One request, streamed to the terminal |
 | `tui` | Interactive session |
 | `daemon start\|stop\|restart\|status\|run` | This machine's host process |
 | `daemon install\|uninstall` | The login entry that starts the host at sign-in |
-| `uninstall [--purge]` | Remove the program; the data stays unless `--purge` |
-| `logs` | The machine log's tail (`--level`, `--event`, `--json`) |
+| `stop`, `restart` | Short spellings for the daemon lifecycle commands |
+| `uninstall [--purge] [--dry-run] [--force]` | Remove the program; the data stays unless `--purge` |
+| `approve [<n>]` | List auto-review denials or retry one exactly once |
+| `logs [--lines N] [--file PATH]` | The machine log's tail (`--level`, `--event`, `--json`) |
 | `usage` | Recorded token use and cost |
 | `events`, `actions` | The durable ledgers, with `retry` and `prune` |
 | `config` | Providers, default model, readiness |
 | `setup` | First-run wizard (interactive) |
-| `admin create <username>` | The account that signs devices in |
+| `admin create <username> [--password-stdin]` | The account that signs devices in |
 | `connect <host:port> <username>` | Sign this client in to a host, `--forget` to drop it |
-
-| `skills`, `mcp`, `keys`, `permissions`, `about` | Their own surfaces |
+| `--list-models [--filter <term>] [--limit <n>] [--provider <id>]` | Models a tool-using turn can run on |
+| `skills` | The global Agent Skills table |
+| `mcp [list\|add\|remove]` | The global MCP server manager |
+| `keys [add <provider>\|list\|remove <provider>]` | Provider API keys in the host's secret store |
+| `permissions [mode]` | The tool-approval posture |
+| `about` | Version, shell, runtime and configuration paths |
 
 Two rules decide where a command goes:
 
@@ -105,8 +111,9 @@ Two rules decide where a command goes:
 - **Data directory**: `OPENBUTLER_DATA_DIR` when set, otherwise the platform
   default (`%LOCALAPPDATA%\openbutler-daemon` on Windows,
   `~/Library/Application Support/openbutler-daemon` on macOS,
-  `$XDG_DATA_HOME/openbutler-daemon` on Linux). The name is shared with the
-  host on purpose: both resolve the same directory by the same rule.
+  `$XDG_DATA_HOME/openbutler-daemon` on Linux). Relative overrides resolve to
+  a canonical absolute path before a host child is started. The name is shared
+  with the host on purpose: both resolve the same directory by the same rule.
 - **Stored backend**: `backend.json` (host, port, username, device — no secret)
   and `credential.json` (the session token, written private). Both live in the
   client's data directory. The token is the client's own identity; the host
@@ -114,7 +121,7 @@ Two rules decide where a command goes:
 
 ## Status
 
-Pre-release, version 0.0.1: the wire is protocol version 2 and consumers pin a
+Pre-release, version 0.0.9: the wire is protocol version 2 and consumers pin a
 git revision. The surface grows one slice at a time; every command above is
 pinned by end-to-end tests against a contract-shaped fake host.
 

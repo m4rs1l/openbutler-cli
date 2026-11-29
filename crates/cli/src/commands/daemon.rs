@@ -36,7 +36,8 @@ struct StartupFailure {
 
 /// `openbutler daemon status` — the host's report, as `status` renders it.
 pub async fn status(data_dir: &Path) -> Result<String, CliError> {
-    commands::status::run(data_dir).await
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    commands::status::run(&data_dir).await
 }
 
 /// `openbutler daemon stop` — graceful stop, then wait for the endpoint.
@@ -47,7 +48,8 @@ pub async fn status(data_dir: &Path) -> Result<String, CliError> {
 /// is no pid record to verify an identity against, so it is never
 /// terminated blindly.
 pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
-    let pid = match status_pid(data_dir).await {
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    let pid = match status_pid(&data_dir).await {
         Ok(pid) => pid,
         Err(CliError::Client(ClientError::Unreachable { .. })) => {
             return Ok("Background host is not running.".to_owned());
@@ -58,11 +60,11 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     // is read while the endpoint is still alive. A refusal is held: like
     // the source, it is only reported if the host is still there when
     // the window expires (a racing restart already answered the need).
-    let ack = commands::ask(data_dir, "stop").await;
+    let ack = commands::ask(&data_dir, "stop").await;
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
         tokio::time::sleep(POLL).await;
-        match status_pid(data_dir).await {
+        match status_pid(&data_dir).await {
             Err(CliError::Client(ClientError::Unreachable { .. })) => {
                 return Ok("Background host stopped.".to_owned());
             }
@@ -94,12 +96,13 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
 
 /// Restart with an explicit executable (the test seam, like [`start_with`]).
 pub async fn restart_with(data_dir: &Path, exe: &Path) -> Result<String, CliError> {
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
     // The source's first line goes out before the stop (cli-main.ts L1675).
     println!("Stopping active runs and saving sessions…");
-    stop_for_restart(data_dir).await?;
+    stop_for_restart(&data_dir).await?;
     // A restart keeps the saved listener and records nothing new: the boot
     // binds the stored preference, exactly like a flagless start.
-    let started = start_status(data_dir, exe, None, false).await?;
+    let started = start_status(&data_dir, exe, None, false).await?;
     Ok(render_restarted(started.status.pid))
 }
 
@@ -133,10 +136,11 @@ pub async fn run_foreground_with(
     no_listen: bool,
 ) -> Result<i32, CliError> {
     use std::process::Stdio;
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let mut command = std::process::Command::new(exe);
     command.arg("run");
     // The child must resolve the same data directory this CLI resolved.
-    command.env("OPENBUTLER_DATA_DIR", data_dir);
+    command.env("OPENBUTLER_DATA_DIR", &data_dir);
     if let Some(spec) = listen {
         command.arg("--listen").arg(spec);
     }
@@ -223,7 +227,8 @@ pub async fn start_with(
     listen: Option<String>,
     no_listen: bool,
 ) -> Result<String, CliError> {
-    let started = start_status(data_dir, exe, listen, no_listen).await?;
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    let started = start_status(&data_dir, exe, listen, no_listen).await?;
     Ok(render_started(
         &started.status,
         started.saved.as_deref(),
@@ -408,7 +413,6 @@ async fn spawn_and_wait(
 
     let mut command = background_command(data_dir, exe, listen, no_listen);
     command
-        .current_dir(data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr_handle));
@@ -481,8 +485,12 @@ fn background_command(
     listen: Option<&str>,
     no_listen: bool,
 ) -> std::process::Command {
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let mut command = std::process::Command::new(exe);
-    command.arg("run").env("OPENBUTLER_DATA_DIR", data_dir);
+    command
+        .arg("run")
+        .env("OPENBUTLER_DATA_DIR", &data_dir)
+        .current_dir(&data_dir);
     // The cold-start preference goes straight to the child: the host's
     // write-only state is the daemon's, so the flag cannot be persisted
     // before the host exists.
@@ -690,6 +698,7 @@ pub fn uninstall() -> Result<String, CliError> {
 #[cfg(test)]
 mod tests {
     use super::render_restarted;
+    use std::path::Path;
 
     /// The background child must resolve the same data directory this CLI
     /// resolved, and its cold-start flags must reach it as arguments.
@@ -697,14 +706,32 @@ mod tests {
     fn the_background_child_gets_this_data_directory_and_flags() {
         use std::ffi::OsStr;
 
-        let dir = std::path::Path::new("C:\\fixture\\data");
-        let exe = std::path::Path::new("openbutlerd.exe");
+        let resolved = crate::data_dir::canonical_absolute(Path::new("."));
+        let dir = Path::new(".");
+        let exe = Path::new("openbutlerd.exe");
         let command = super::background_command(dir, exe, Some("127.0.0.1:7777"), false);
         let envs: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
         assert!(
             envs.iter().any(|(key, value)| *key == "OPENBUTLER_DATA_DIR"
-                && *value == Some(OsStr::new("C:\\fixture\\data"))),
-            "the child must be pointed at this CLI's data directory: {envs:?}"
+                && *value == Some(resolved.as_os_str())),
+            "the child must be pointed at this CLI's absolute data directory: {envs:?}"
+        );
+        assert_eq!(command.get_current_dir(), Some(resolved.as_path()));
+        let child_dir = Path::new(
+            envs.iter()
+                .find_map(|(key, value)| (*key == "OPENBUTLER_DATA_DIR").then_some(*value))
+                .flatten()
+                .unwrap_or_else(|| panic!("the child has an explicit data directory")),
+        );
+        let endpoint = openbutler_protocol::endpoint::endpoint_for;
+        assert_eq!(
+            endpoint(child_dir).socket_name(),
+            endpoint(&resolved).socket_name()
+        );
+        assert_ne!(
+            endpoint(child_dir).socket_name(),
+            endpoint(&resolved.join(".")).socket_name(),
+            "a second relative resolution must not change the endpoint"
         );
         let args: Vec<String> = command
             .get_args()
@@ -718,6 +745,66 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args, vec!["run", "--no-listen"]);
+    }
+
+    #[test]
+    fn a_relative_environment_override_reaches_the_child_as_one_absolute_directory() {
+        let root = std::env::temp_dir().join(format!("ob-cli-child-data-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create scratch: {error}"));
+        let root = std::fs::canonicalize(&root)
+            .unwrap_or_else(|error| panic!("canonicalize scratch: {error}"));
+        let expected = crate::data_dir::canonical_absolute(&root.join("data"));
+        let output = std::process::Command::new(
+            std::env::current_exe().unwrap_or_else(|error| panic!("locate test binary: {error}")),
+        )
+        .args([
+            "--exact",
+            "commands::daemon::tests::relative_environment_child_probe",
+        ])
+        .current_dir(&root)
+        .env("OPENBUTLER_DATA_DIR", "data")
+        .env("OPENBUTLER_TEST_CHILD_PROBE", "1")
+        .env("OPENBUTLER_TEST_EXPECTED_DATA_DIR", &expected)
+        .output()
+        .unwrap_or_else(|error| panic!("spawn child probe: {error}"));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn relative_environment_child_probe() {
+        if std::env::var_os("OPENBUTLER_TEST_CHILD_PROBE").is_none() {
+            return;
+        }
+        let resolved = crate::data_dir::data_dir();
+        let expected = std::path::PathBuf::from(
+            std::env::var_os("OPENBUTLER_TEST_EXPECTED_DATA_DIR")
+                .unwrap_or_else(|| panic!("the parent supplies the expected directory")),
+        );
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, expected);
+
+        let command = super::background_command(&resolved, Path::new("unused"), None, false);
+        let child_dir = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "OPENBUTLER_DATA_DIR").then_some(value))
+            .flatten()
+            .unwrap_or_else(|| panic!("the child has an explicit data directory"));
+        assert_eq!(std::path::Path::new(child_dir), resolved);
+        assert_eq!(command.get_current_dir(), Some(resolved.as_path()));
+        let endpoint = openbutler_protocol::endpoint::endpoint_for;
+        assert_eq!(
+            endpoint(std::path::Path::new(child_dir)).socket_name(),
+            endpoint(&resolved).socket_name()
+        );
+        assert_ne!(
+            endpoint(&resolved).socket_name(),
+            endpoint(&resolved.join("data")).socket_name()
+        );
     }
 
     /// The two closing lines (cli-main.ts L1677/L1683); reaching them

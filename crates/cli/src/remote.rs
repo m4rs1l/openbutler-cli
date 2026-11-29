@@ -125,15 +125,74 @@ fn cannot_read(path: &Path, reason: &str) -> String {
 
 /// Writes a credential file with the platform's private mode where it exists.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        write_private_unix(path, bytes)
     }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)
+    #[cfg(not(unix))]
+    {
+        use std::io::Write;
+
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let mut file = options.open(path)?;
+        file.write_all(bytes)
+    }
+}
+
+#[cfg(unix)]
+fn write_private_unix(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    let temporary = path.with_file_name(name);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let mut file = options.open(&temporary)?;
+    let written = file
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|_| file.write_all(bytes))
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::{CREDENTIAL_FILE, write_private};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn private_writes_create_and_rewrite_with_mode_0600() {
+        let dir = std::env::temp_dir().join(format!("ob-cli-private-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CREDENTIAL_FILE);
+
+        write_private(&path, b"first").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"first".as_slice());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second".as_slice());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

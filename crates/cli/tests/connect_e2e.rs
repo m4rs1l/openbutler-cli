@@ -246,6 +246,53 @@ async fn a_stored_backend_routes_later_commands_over_tcp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn saving_again_replaces_the_credential_and_restores_private_permissions() {
+    let dir = unique_dir("credential-rewrite");
+    let target = BackendTarget::new(
+        "127.0.0.1".to_owned(),
+        45280,
+        "owner".to_owned(),
+        "laptop".to_owned(),
+        "2026-11-27T09:00:00.000Z".to_owned(),
+    );
+    let mut session = StoredSession {
+        session_id: "dev-1".to_owned(),
+        token: SESSION_TOKEN.to_owned(),
+        expires_at: "2026-12-27T09:00:00.000Z".to_owned(),
+    };
+    remote::save(&dir, &target, &session).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            dir.join(remote::CREDENTIAL_FILE),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+    }
+
+    session.token = "obt_replacement_session".to_owned();
+    remote::save(&dir, &target, &session).unwrap();
+    assert_eq!(
+        remote::load(&dir).unwrap(),
+        Some(openbutler_cli::remote::StoredBackend { target, session })
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join(remote::CREDENTIAL_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn forget_removes_both_files() {
     let dir = unique_dir("forget");

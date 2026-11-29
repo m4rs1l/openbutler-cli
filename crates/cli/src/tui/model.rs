@@ -102,7 +102,7 @@ pub struct App {
     pub input: String,
     pub approval: Option<(ToolCallRequest, String)>,
     pub question: Option<PendingQuestion>,
-    pub workspace_key: String,
+    pub binding_key: String,
     pub session_id: String,
     /// Absolute entries as the host sent them (patches apply here first).
     entries: Vec<SessionEntry>,
@@ -128,7 +128,7 @@ impl App {
         self.screen = Screen::Chat;
         self.session_id = attach.snapshot.session.meta.id.clone();
         self.title = attach.snapshot.session.meta.title.clone();
-        self.workspace_key = attach.workspace_key.clone().unwrap_or_default();
+        self.binding_key = attach.binding_key.clone().unwrap_or_default();
         self.entries = attach.snapshot.session.entries.clone();
         self.apply_run(&attach.snapshot.run);
         self.rebuild();
@@ -425,7 +425,7 @@ mod tests {
             { "kind": "assistant", "text": "hi there" }
         ]);
         json!({
-            "workspaceKey": "/ob/ws",
+            "bindingKey": "/ob/ws",
             "snapshot": {
                 "session": session,
                 "busy": false,
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(app.screen, Screen::Chat);
         assert_eq!(app.session_id, "sess-1");
         assert_eq!(app.title, "Old chat");
-        assert_eq!(app.workspace_key, "/ob/ws");
+        assert_eq!(app.binding_key, "/ob/ws");
         assert_eq!(app.lines.len(), 2);
         assert_eq!(app.lines[0].text, "> hello");
         assert_eq!(app.lines[1].kind, LineKind::Assistant);

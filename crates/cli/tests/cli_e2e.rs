@@ -339,12 +339,12 @@ where
             ) {
                 let key = request
                     .payload
-                    .get("workspaceKey")
+                    .get("bindingKey")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 assert!(
                     !key.is_empty(),
-                    "{} must carry the workspaceKey",
+                    "{} must carry the bindingKey",
                     request.action
                 );
             }
@@ -461,7 +461,7 @@ fn attach_fixture() -> Value {
         host_entry: None,
         host_build_id: Some(None),
         session_attachments: Some(true),
-        workspace_key: Some("/tmp/ws".to_owned()),
+        binding_key: Some("/tmp/ws".to_owned()),
         client_kind: Some(LocalClientKind::Terminal),
         snapshot: SessionSnapshotData {
             session: SessionView {
@@ -1051,6 +1051,51 @@ async fn daemon_stop_on_a_missing_host_is_a_normal_answer() {
     .await
     .unwrap();
     assert_eq!(text, "Background host is not running.");
+}
+
+#[tokio::test]
+async fn a_relative_data_dir_override_reaches_the_single_absolute_endpoint() {
+    let root = unique_dir("relative-data-dir");
+    let root = std::fs::canonicalize(&root).unwrap();
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = openbutler_cli::data_dir::canonical_absolute(&dir);
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "status");
+        success(request, status_fixture(4242))
+    });
+    let _server = serve(&dir, responder);
+
+    let child_root = root.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_openbutler"))
+            .arg("status")
+            .current_dir(&child_root)
+            .env("OPENBUTLER_DATA_DIR", "data")
+            .output()
+            .expect("spawn the binary")
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("pid:           4242"), "{stdout}");
+    let endpoint = openbutler_protocol::endpoint::endpoint_for;
+    assert_eq!(
+        endpoint(&dir).socket_name(),
+        endpoint(&openbutler_cli::data_dir::canonical_absolute(
+            &dir.join(".")
+        ))
+        .socket_name()
+    );
+    assert_ne!(
+        endpoint(&dir).socket_name(),
+        endpoint(&dir.join("data")).socket_name(),
+        "the child must not resolve data/data"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
