@@ -81,7 +81,15 @@ fn draw(term: &mut ratatui::Frame<'_>, app: &App) {
     let lines: Vec<Line<'_>> = built
         .lines
         .iter()
-        .map(|line| Line::from(Span::styled(line.text.clone(), style(line.tone))))
+        .enumerate()
+        .map(|(index, line)| {
+            let style = built
+                .styles
+                .get(index)
+                .copied()
+                .unwrap_or(frame::CellStyle::Normal);
+            Line::from(Span::styled(line.text.clone(), paint(style, line.tone)))
+        })
         .collect();
     term.render_widget(Paragraph::new(lines), area);
     if let Some(cursor) = built.cursor {
@@ -93,9 +101,21 @@ fn draw(term: &mut ratatui::Frame<'_>, app: &App) {
     }
 }
 
-fn style(tone: Tone) -> Style {
+/// One row's palette: the layout says what it is, the shell decides the
+/// colours. A semantic tone wins over the row's base style.
+fn paint(style: frame::CellStyle, tone: Tone) -> Style {
+    let base = match style {
+        frame::CellStyle::Normal => Style::default(),
+        frame::CellStyle::Dim => Style::default().dim(),
+        frame::CellStyle::Cyan => Style::default().fg(Color::Cyan),
+        frame::CellStyle::Green => Style::default().fg(Color::Green),
+        frame::CellStyle::Bar => Style::default().bg(Color::DarkGray).fg(Color::White),
+    };
+    if style == frame::CellStyle::Bar {
+        return base;
+    }
     match tone {
-        Tone::Plain => Style::default(),
+        Tone::Plain => base,
         Tone::Info => Style::default().fg(Color::Cyan),
         Tone::Success => Style::default().fg(Color::Green),
         Tone::Warn => Style::default().fg(Color::Yellow),

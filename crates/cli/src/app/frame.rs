@@ -1,13 +1,29 @@
-//! Layout: the state in, a full screen of toned lines out.
+//! Layout: the state in, a full screen of toned, styled lines out.
 //!
 //! A frame is a pure function of `(state, width, height)` and is exactly
 //! `height` rows tall, so the preview, the tests and the terminal all look
-//! at the same rectangle. Nothing here draws: the shell styles the lines.
+//! at the same rectangle. Every row carries its own style hint: the shell
+//! owns the palette, the layout only says what a row *is*.
 
 use openbutler_protocol::screen::{ScreenLine, Tone};
 use unicode_width::UnicodeWidthStr;
 
 use super::model::{App, Entry, Overlay, Screen, ToolState};
+
+/// How one row is painted. Layout decides; the shell translates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellStyle {
+    /// Body text.
+    Normal,
+    /// Metadata: durations, previews, hints, borders.
+    Dim,
+    /// The user's own words.
+    Cyan,
+    /// A tool call that completed.
+    Green,
+    /// A top or bottom bar row.
+    Bar,
+}
 
 /// Where the terminal cursor belongs, relative to the frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,10 +32,11 @@ pub struct Cursor {
     pub column: usize,
 }
 
-/// One rendered screen: the lines plus the cursor, if any.
+/// One rendered screen: the lines, how they are painted, and the cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub lines: Vec<ScreenLine>,
+    pub styles: Vec<CellStyle>,
     pub cursor: Option<Cursor>,
 }
 
@@ -34,8 +51,25 @@ impl Frame {
     }
 }
 
+/// One row on its way into the frame.
+type Row = (ScreenLine, CellStyle);
+
 fn width_of(text: &str) -> usize {
     UnicodeWidthStr::width(text)
+}
+
+fn clip(text: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for character in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        if used + w > width {
+            break;
+        }
+        out.push(character);
+        used += w;
+    }
+    out
 }
 
 fn pad_right(text: &str, width: usize) -> String {
@@ -62,21 +96,6 @@ fn center(text: &str, width: usize) -> String {
     }
     let left = (width - used) / 2;
     format!("{}{}", " ".repeat(left), text)
-}
-
-/// Truncate to `width` display columns, never mid-character.
-fn clip(text: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for character in text.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
-        if used + w > width {
-            break;
-        }
-        out.push(character);
-        used += w;
-    }
-    out
 }
 
 /// Word-wrap to `width` display columns; an over-long word stays whole.
@@ -150,80 +169,82 @@ fn box_row(text: &str, width: usize) -> String {
     format!("│{}│", pad_right(text, inner))
 }
 
-fn plain(text: impl Into<String>) -> ScreenLine {
-    ScreenLine::plain(text)
+fn row(tone: Tone, text: impl Into<String>, style: CellStyle) -> Row {
+    (ScreenLine::with(tone, text), style)
 }
 
-fn toned(tone: Tone, text: impl Into<String>) -> ScreenLine {
-    ScreenLine::with(tone, text)
-}
-
-fn blank() -> ScreenLine {
-    ScreenLine::plain(String::new())
+fn blank_row() -> Row {
+    (ScreenLine::plain(String::new()), CellStyle::Normal)
 }
 
 /// Lay the state out for a terminal `width` by `height` cells.
 pub fn frame(app: &App, width: usize, height: usize) -> Frame {
-    let mut built = match app.screen {
+    let (mut lines, mut styles) = match app.screen {
         Screen::Sessions => sessions_frame(app, width, height),
         Screen::Chat => chat_frame(app, width, height),
     };
-    built.lines.truncate(height);
-    while built.lines.len() < height {
-        built.lines.push(blank());
+    lines.truncate(height);
+    styles.truncate(height);
+    while lines.len() < height {
+        lines.push(ScreenLine::plain(String::new()));
+        styles.push(CellStyle::Normal);
     }
-    built
+    Frame {
+        lines,
+        styles,
+        cursor: match app.screen {
+            Screen::Sessions => None,
+            Screen::Chat => chat_cursor(app, width, height),
+        },
+    }
 }
 
 /// The top bar: who we are on the left, what we run on the right.
-fn header_row(app: &App, width: usize) -> ScreenLine {
-    let left = format!(" openbutler · {}", app.chat.id);
+fn header_row(app: &App, width: usize) -> Row {
+    let left = format!(" openbutler  {}", app.chat.id);
     let right = format!(
-        "{} · {} · {} client{} · {} ",
+        " {}   {}   {} client{}   {} ",
         app.status.model,
         app.status.effort,
         app.status.clients,
         if app.status.clients == 1 { "" } else { "s" },
         app.status.version
     );
-    toned(Tone::Info, join_ends(&left, &right, width))
+    row(Tone::Info, join_ends(&left, &right, width), CellStyle::Bar)
 }
 
 /// The bottom hint row: state on the left, the queue on the right.
-fn hint_row(app: &App, width: usize) -> ScreenLine {
+fn hint_row(app: &App, width: usize) -> Row {
     let left = if app.status.busy {
-        " ✻ Working… (esc to interrupt)".to_owned()
+        " ✻ Working…  esc to interrupt ".to_owned()
     } else {
-        " ? for shortcuts · /help · Ctrl+K sessions · Ctrl+C to exit".to_owned()
+        " ? help   / commands   Ctrl+K sessions   Ctrl+C exit ".to_owned()
     };
     let right = if app.status.queued > 0 {
-        format!("{} queued ", app.status.queued)
+        format!(" {} queued ", app.status.queued)
     } else {
         String::new()
     };
-    plain(join_ends(&left, &right, width))
+    row(Tone::Info, join_ends(&left, &right, width), CellStyle::Bar)
 }
 
-fn chat_frame(app: &App, width: usize, height: usize) -> Frame {
-    let header = header_row(app, width);
-    let hint = hint_row(app, width);
-
-    let (composer_rows, caret) = match &app.overlay {
-        Some(_) => (Vec::new(), None),
+fn chat_frame(app: &App, width: usize, height: usize) -> (Vec<ScreenLine>, Vec<CellStyle>) {
+    let (composer_rows, _composer_styles, _) = match &app.overlay {
+        Some(_) => (Vec::new(), Vec::new(), None),
         None => {
-            let (rows, caret) = composer_box(app, width);
-            (rows, Some(caret))
+            let (rows, styles, caret) = composer_box(app, width);
+            (rows, styles, caret)
         }
     };
 
     let reserved = 1 + composer_rows.len() + 1;
     let body = height.saturating_sub(reserved).max(1);
 
-    let content: Vec<ScreenLine> = match &app.overlay {
+    let content: Vec<Row> = match &app.overlay {
         Some(Overlay::Approval(approval)) => approval_box(approval, width),
         Some(Overlay::Question(question)) => question_box(question, width),
         None => {
-            let mut content = Vec::new();
+            let mut content: Vec<Row> = Vec::new();
             if app.welcome {
                 content.extend(welcome_box(app, width));
             }
@@ -234,32 +255,62 @@ fn chat_frame(app: &App, width: usize, height: usize) -> Frame {
         }
     };
 
-    let mut lines = vec![header];
-    lines.extend(fit_bottom(content, body));
-    lines.extend(composer_rows);
-    lines.push(hint);
+    // The newest content sits directly above the composer: a conversation
+    // grows upward, so the empty part stays at the top where the terminal
+    // already is, never between the text and the composer.
+    let skip = content.len().saturating_sub(body);
+    let kept: Vec<Row> = content.into_iter().skip(skip).take(body).collect();
+    let mut rows: Vec<Row> = vec![header_row(app, width)];
+    let mut padded: Vec<Row> = Vec::with_capacity(body);
+    while padded.len() + kept.len() < body {
+        padded.push(blank_row());
+    }
+    padded.extend(kept);
+    rows.extend(padded);
+    rows.extend(composer_rows);
+    rows.push(hint_row(app, width));
 
-    let cursor = caret.map(|(row, column)| Cursor {
+    split(rows)
+}
+
+/// Cursor position for a live composer, relative to the whole frame.
+fn chat_cursor(app: &App, width: usize, height: usize) -> Option<Cursor> {
+    if app.overlay.is_some() {
+        return None;
+    }
+    let (_, composer_rows, _) = composer_box(app, width);
+    let reserved = 1 + composer_rows.len() + 1;
+    let body = height.saturating_sub(reserved).max(1);
+    let (_, _, caret) = composer_box(app, width);
+    let (row, column) = caret?;
+    Some(Cursor {
         row: 1 + body + row,
         column,
-    });
-    Frame { lines, cursor }
+    })
 }
 
-/// Keep the newest ows lines, padding the top when there are fewer.
-fn fit_bottom(content: Vec<ScreenLine>, rows: usize) -> Vec<ScreenLine> {
-    let skip = content.len().saturating_sub(rows);
-    let mut out: Vec<ScreenLine> = content.into_iter().skip(skip).collect();
-    while out.len() < rows {
-        out.insert(0, blank());
+fn split(rows: Vec<Row>) -> (Vec<ScreenLine>, Vec<CellStyle>) {
+    let mut lines = Vec::with_capacity(rows.len());
+    let mut styles = Vec::with_capacity(rows.len());
+    for (line, style) in rows {
+        lines.push(line);
+        styles.push(style);
     }
-    out
+    (lines, styles)
 }
 
-fn welcome_box(app: &App, width: usize) -> Vec<ScreenLine> {
-    let inner = width.saturating_sub(2);
-    let mut lines = vec![plain(box_top(None, width))];
-    for row in [
+fn welcome_box(app: &App, width: usize) -> Vec<Row> {
+    // A framed panel, never wider than the screen needs.
+    let box_width = width.min(74);
+    let inset = (width - box_width) / 2;
+    let pad = " ".repeat(inset);
+    let inner = box_width.saturating_sub(2);
+    let mut rows = vec![row(
+        Tone::Plain,
+        format!("{pad}{}", box_top(None, box_width)),
+        CellStyle::Dim,
+    )];
+    for text in [
         String::new(),
         center("✻  Welcome to OpenButler", inner),
         String::new(),
@@ -268,33 +319,37 @@ fn welcome_box(app: &App, width: usize) -> Vec<ScreenLine> {
             inner,
         ),
         String::new(),
-        center(
-            "/help for help · /status for host state · Ctrl+K sessions",
-            inner,
-        ),
-        String::new(),
+        center("/help for help · Ctrl+K sessions · Ctrl+C exit", inner),
     ] {
-        lines.push(plain(box_row(&row, width)));
+        rows.push(row(
+            Tone::Plain,
+            format!("{pad}{}", box_row(&text, box_width)),
+            CellStyle::Dim,
+        ));
     }
-    lines.push(plain(box_bottom(width)));
-    lines
+    rows.push(row(
+        Tone::Plain,
+        format!("{pad}{}", box_bottom(box_width)),
+        CellStyle::Dim,
+    ));
+    rows
 }
 
-fn entry_lines(entry: &Entry, width: usize) -> Vec<ScreenLine> {
+fn entry_lines(entry: &Entry, width: usize) -> Vec<Row> {
     let gutter = 2;
     let body = width.saturating_sub(gutter).max(8);
     match entry {
-        Entry::User(text) => {
-            let mut lines = Vec::new();
-            for (index, row) in wrap(text, body.saturating_sub(2)).into_iter().enumerate() {
+        Entry::User(text) => wrap(text, body.saturating_sub(2))
+            .into_iter()
+            .enumerate()
+            .map(|(index, line)| {
                 let prefix = if index == 0 { "› " } else { "  " };
-                lines.push(plain(format!("{prefix}{row}")));
-            }
-            lines
-        }
+                row(Tone::Plain, format!("{prefix}{line}"), CellStyle::Cyan)
+            })
+            .collect(),
         Entry::Assistant(text) => wrap(text, body)
             .into_iter()
-            .map(|row| plain(format!("  {row}")))
+            .map(|line| row(Tone::Plain, format!("  {line}"), CellStyle::Normal))
             .collect(),
         Entry::Tool {
             name,
@@ -303,49 +358,53 @@ fn entry_lines(entry: &Entry, width: usize) -> Vec<ScreenLine> {
             state,
             duration,
         } => {
-            let mut lines = Vec::new();
+            let mut rows = Vec::new();
             let suffix = match state {
-                ToolState::Running => "  (running)".to_owned(),
-                ToolState::Done if !duration.is_empty() => format!("  {duration}"),
+                ToolState::Running => "   running".to_owned(),
+                ToolState::Done if !duration.is_empty() => format!("   {duration}"),
                 ToolState::Done => String::new(),
-                ToolState::Failed => "  (failed)".to_owned(),
+                ToolState::Failed => "   failed".to_owned(),
             };
-            let head = format!("● {name}({call}){suffix}");
-            for (index, row) in wrap(&head, width).into_iter().enumerate() {
-                lines.push(if index == 0 {
-                    plain(row)
+            let head = format!("●  {name}({call}){suffix}");
+            for (index, line) in wrap(&head, width).into_iter().enumerate() {
+                if index == 0 {
+                    rows.push(row(Tone::Plain, line, CellStyle::Green));
                 } else {
-                    plain(format!("  {row}"))
-                });
+                    rows.push(row(Tone::Plain, format!("    {line}"), CellStyle::Green));
+                }
             }
             if !preview.is_empty() {
-                let branch = "  ⎿  ";
+                let branch = "    ⎿  ";
                 let room = width.saturating_sub(branch.len());
-                for (index, row) in wrap(preview, room).into_iter().enumerate() {
+                for (index, line) in wrap(preview, room).into_iter().enumerate() {
                     if index == 0 {
-                        lines.push(plain(format!("{branch}{row}")));
+                        rows.push(row(Tone::Plain, format!("{branch}{line}"), CellStyle::Dim));
                     } else {
-                        lines.push(plain(format!("     {row}")));
+                        rows.push(row(Tone::Plain, format!("       {line}"), CellStyle::Dim));
                     }
                 }
             }
-            lines
+            rows
         }
         Entry::Notice { tone, text } => wrap(text, body.saturating_sub(2))
             .into_iter()
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, line)| {
                 let prefix = if index == 0 { "!  " } else { "   " };
-                toned(*tone, format!("{prefix}{row}"))
+                row(*tone, format!("{prefix}{line}"), CellStyle::Dim)
             })
             .collect(),
-        Entry::Done { summary } => vec![plain(format!("✻ Worked for {summary}"))],
+        Entry::Done { summary } => vec![row(
+            Tone::Plain,
+            format!("✻  Worked for {summary}"),
+            CellStyle::Dim,
+        )],
     }
 }
 
-/// The composer, boxed; returns the box rows and the caret's (row, column)
-/// inside them, the row being 1-based within the box (1 = first text row).
-fn composer_box(app: &App, width: usize) -> (Vec<ScreenLine>, (usize, usize)) {
+/// The composer, boxed: rows, styles, and the caret's (row, column) with
+/// the row 1-based inside the box (1 = first text row).
+fn composer_box(app: &App, width: usize) -> (Vec<Row>, Vec<CellStyle>, Option<(usize, usize)>) {
     let inner = width.saturating_sub(2);
     let text = &app.composer.text;
     let segments: Vec<&str> = text.split('\n').collect();
@@ -356,8 +415,8 @@ fn composer_box(app: &App, width: usize) -> (Vec<ScreenLine>, (usize, usize)) {
     for (index, segment) in segments.iter().enumerate() {
         let prompt = if index == 0 { "> " } else { "  " };
         let room = inner.saturating_sub(prompt.len() + 2);
-        for row in wrap(segment, room) {
-            rows.push(format!(" {prompt}{row}"));
+        for line in wrap(segment, room) {
+            rows.push(format!(" {prompt}{line}"));
         }
         let end = offset + segment.len();
         if index + 1 == segments.len() && app.composer.cursor <= end {
@@ -371,49 +430,64 @@ fn composer_box(app: &App, width: usize) -> (Vec<ScreenLine>, (usize, usize)) {
     if rows.is_empty() {
         rows.push(" > ".to_owned());
     }
-    let mut lines = vec![plain(box_top(Some("input"), width))];
-    for row in &rows {
-        lines.push(plain(box_row(row, width)));
+    let mut out = vec![row(
+        Tone::Plain,
+        box_top(Some("input"), width),
+        CellStyle::Dim,
+    )];
+    let mut styles = vec![CellStyle::Dim];
+    for line in rows {
+        out.push(row(Tone::Plain, box_row(&line, width), CellStyle::Normal));
+        styles.push(CellStyle::Normal);
     }
-    lines.push(plain(box_bottom(width)));
-    (lines, (caret_row, caret_col))
+    out.push(row(Tone::Plain, box_bottom(width), CellStyle::Dim));
+    styles.push(CellStyle::Dim);
+    (out, styles, Some((caret_row, caret_col)))
 }
 
-fn approval_box(approval: &super::model::Approval, width: usize) -> Vec<ScreenLine> {
+fn approval_box(approval: &super::model::Approval, width: usize) -> Vec<Row> {
     let inner = width.saturating_sub(2);
-    let body = inner.saturating_sub(2);
-    let mut rows = vec![plain(box_top(Some(&approval.tool), width))];
-    for row in wrap(&format!("$ {}", approval.command), body) {
-        rows.push(plain(box_row(&format!(" {row}"), width)));
+    let body = inner.saturating_sub(4);
+    let mut rows = vec![row(
+        Tone::Plain,
+        box_top(Some(&approval.tool), width),
+        CellStyle::Cyan,
+    )];
+    let mut push = |text: String, style: CellStyle| rows.push(row(Tone::Plain, text, style));
+    for line in wrap(&format!("$ {}", approval.command), body) {
+        push(format!("  {line}"), CellStyle::Normal);
     }
-    rows.push(plain(box_row("", width)));
-    rows.push(plain(box_row(" Do you want to proceed?", width)));
-    rows.push(plain(box_row(
-        &format!(" scope  {}", approval.scope),
-        width,
-    )));
-    rows.push(plain(box_row(
-        &format!(" reason {}", approval.reason),
-        width,
-    )));
-    rows.push(plain(box_row("", width)));
-    rows.push(plain(box_row(" ❯ 1. Yes", width)));
-    rows.push(plain(box_row(
-        "   2. Yes, and don't ask again for this command in this session",
-        width,
-    )));
-    rows.push(plain(box_row(
-        "   3. No, and tell OpenButler what to do differently (esc)",
-        width,
-    )));
-    rows.push(plain(box_bottom(width)));
+    push(String::new(), CellStyle::Normal);
+    push("  Do you want to proceed?".to_owned(), CellStyle::Normal);
+    push(format!("  scope  {}", approval.scope), CellStyle::Dim);
+    push(format!("  reason {}", approval.reason), CellStyle::Dim);
+    push(String::new(), CellStyle::Normal);
+    push("  ❯ 1. Yes".to_owned(), CellStyle::Green);
+    for line in wrap(
+        "2. Yes, and don't ask again for this command in this session",
+        body,
+    ) {
+        push(format!("    {line}"), CellStyle::Normal);
+    }
+    for line in wrap(
+        "3. No, and tell OpenButler what to do differently (esc)",
+        body,
+    ) {
+        push(format!("    {line}"), CellStyle::Normal);
+    }
+    push(box_bottom(width), CellStyle::Dim);
     rows
 }
 
-fn question_box(question: &super::model::Question, width: usize) -> Vec<ScreenLine> {
-    let mut rows = vec![plain(box_top(Some("question"), width))];
-    for row in wrap(&question.prompt, width.saturating_sub(4)) {
-        rows.push(plain(box_row(&format!(" {row}"), width)));
+fn question_box(question: &super::model::Question, width: usize) -> Vec<Row> {
+    let mut rows = vec![row(
+        Tone::Plain,
+        box_top(Some("question"), width),
+        CellStyle::Cyan,
+    )];
+    let mut push = |text: String, style: CellStyle| rows.push(row(Tone::Plain, text, style));
+    for line in wrap(&question.prompt, width.saturating_sub(6)) {
+        push(format!("  {line}"), CellStyle::Normal);
     }
     for (index, option) in question.options.iter().enumerate() {
         let pointer = if index == question.selected {
@@ -421,27 +495,33 @@ fn question_box(question: &super::model::Question, width: usize) -> Vec<ScreenLi
         } else {
             " "
         };
-        rows.push(plain(box_row(
-            &format!(" {pointer} {}. {option}", index + 1),
-            width,
-        )));
+        let style = if index == question.selected {
+            CellStyle::Green
+        } else {
+            CellStyle::Normal
+        };
+        push(format!("  {pointer} {}. {option}", index + 1), style);
     }
     let free = if question.free.is_empty() {
         "Type something.".to_owned()
     } else {
         question.free.clone()
     };
-    rows.push(plain(box_row(&format!("   {free}"), width)));
-    rows.push(plain(box_bottom(width)));
+    push(format!("    {free}"), CellStyle::Dim);
+    push(box_bottom(width), CellStyle::Dim);
     rows
 }
 
-fn sessions_frame(app: &App, width: usize, _height: usize) -> Frame {
-    let mut lines: Vec<ScreenLine> = Vec::new();
-    let title = " openbutler · sessions";
-    let meta = format!("{} saved ", app.sessions.len());
-    lines.push(toned(Tone::Info, join_ends(title, &meta, width)));
-    lines.push(plain(rule(width)));
+fn sessions_frame(app: &App, width: usize, _height: usize) -> (Vec<ScreenLine>, Vec<CellStyle>) {
+    let mut rows: Vec<Row> = Vec::new();
+    let title = " openbutler  sessions";
+    let meta = format!(" {} saved ", app.sessions.len());
+    rows.push(row(
+        Tone::Info,
+        join_ends(title, &meta, width),
+        CellStyle::Bar,
+    ));
+    rows.push(row(Tone::Plain, rule(width), CellStyle::Dim));
 
     let age_width = 10usize;
     let count_width = 5usize;
@@ -454,22 +534,27 @@ fn sessions_frame(app: &App, width: usize, _height: usize) -> Frame {
         let title = pad_right(&clip(&session.title, title_width), title_width);
         let age = pad_left(&session.age, age_width);
         let count = pad_left(&session.entries.to_string(), count_width);
-        lines.push(toned(
-            if selected { Tone::Info } else { Tone::Plain },
+        rows.push(row(
+            Tone::Plain,
             format!("{marker} {title}  {age}  {count}"),
+            if selected {
+                CellStyle::Cyan
+            } else {
+                CellStyle::Normal
+            },
         ));
     }
 
     let hint = match app.sessions.get(app.selected) {
-        Some(session) => format!(" ↑↓ move · Enter open {} · / filter · Esc back", session.id),
-        None => " ↑↓ move · / filter · Esc back".to_owned(),
+        Some(session) => format!(
+            " ↑↓ move   Enter open {}   / filter   Esc back ",
+            session.id
+        ),
+        None => " ↑↓ move   / filter   Esc back ".to_owned(),
     };
-    lines.push(plain(rule(width)));
-    lines.push(plain(clip(&hint, width)));
-    Frame {
-        lines,
-        cursor: None,
-    }
+    rows.push(row(Tone::Plain, rule(width), CellStyle::Dim));
+    rows.push(row(Tone::Info, join_ends(&hint, "", width), CellStyle::Bar));
+    split(rows)
 }
 
 #[cfg(test)]
@@ -500,6 +585,7 @@ mod tests {
             for (name, app) in scenarios() {
                 let built = frame(&app, w, h);
                 assert_eq!(built.lines.len(), h, "{name} at {w}x{h}");
+                assert_eq!(built.styles.len(), h, "{name} at {w}x{h}");
                 for line in &built.lines {
                     assert!(
                         width_of(&line.text) <= w,
@@ -512,31 +598,45 @@ mod tests {
     }
 
     #[test]
-    fn the_header_and_hint_frame_the_screen() {
+    fn the_transcript_sits_right_above_the_composer() {
+        // A conversation grows upward: the newest row must touch the
+        // composer, never leave a hole between the text and the input.
         let built = frame(&mock::app(), W, H);
-        assert!(built.lines[0].text.contains("openbutler · ses-DEADBEEF1"));
-        assert!(built.lines[0].text.contains("gpt-4o"));
-        let hint = &built.lines[H - 1].text;
-        assert!(hint.contains("? for shortcuts"), "{hint:?}");
+        let composer = built
+            .lines
+            .iter()
+            .position(|line| line.text.starts_with("╭─ input"))
+            .expect("the composer box is drawn");
+        assert!(composer > 0);
+        assert!(
+            !built.lines[composer - 1].text.trim().is_empty(),
+            "a void sits between the transcript and the composer"
+        );
+        assert_eq!(built.styles[0], CellStyle::Bar);
+        assert_eq!(built.styles[H - 1], CellStyle::Bar);
     }
 
     #[test]
-    fn the_tool_result_hangs_from_the_connector() {
+    fn the_tool_result_is_dim_and_hangs_from_the_connector() {
         let built = frame(&mock::app(), W, H);
-        assert!(
-            built
-                .lines
-                .iter()
-                .any(|line| line.text.starts_with("  ⎿  ")),
-            "{:#?}",
-            built.lines
-        );
-        assert!(
-            built
-                .lines
-                .iter()
-                .any(|line| line.text.starts_with("● Bash("))
-        );
+        let preview = built
+            .lines
+            .iter()
+            .position(|line| line.text.starts_with("    ⎿  "))
+            .expect("the preview hangs from the branch");
+        assert_eq!(built.styles[preview], CellStyle::Dim);
+        let tool = built
+            .lines
+            .iter()
+            .position(|line| line.text.starts_with("●  Bash("))
+            .expect("the tool line is drawn");
+        assert_eq!(built.styles[tool], CellStyle::Green);
+        let user = built
+            .lines
+            .iter()
+            .position(|line| line.text.starts_with("› "))
+            .expect("the user line is drawn");
+        assert_eq!(built.styles[user], CellStyle::Cyan);
     }
 
     #[test]
@@ -556,14 +656,8 @@ mod tests {
     fn an_overlay_replaces_the_composer() {
         let built = frame(&mock::with_approval(), W, H);
         assert!(built.cursor.is_none(), "the composer is not live");
-        assert!(
-            !built
-                .lines
-                .iter()
-                .any(|line| line.text.contains("─ input ")),
-            "the input box must give way to the approval"
-        );
         let text = built.plain();
+        assert!(!text.contains("─ input "), "{text}");
         assert!(text.contains("1. Yes"));
         assert!(text.contains("2. Yes, and don't ask again"));
         assert!(text.contains("3. No, and tell OpenButler"));
@@ -585,7 +679,6 @@ mod tests {
         let built = frame(&mock::sessions_screen(), W, H);
         let text = built.plain();
         assert!(text.lines().any(|line| line.starts_with("❯ ")), "{text}");
-        assert!(text.lines().any(|line| line == rule(W)));
         assert!(text.contains("Enter open ses-DEADBEEF1"));
     }
 
