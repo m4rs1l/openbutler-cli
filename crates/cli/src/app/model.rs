@@ -204,8 +204,13 @@ impl App {
         match intent {
             Intent::Quit => self.quit = true,
             Intent::Interrupt => {
-                self.composer = Composer::new();
-                self.status.busy = false;
+                if self.status.busy {
+                    self.status.busy = false;
+                } else if self.composer.is_empty() {
+                    self.quit = true;
+                } else {
+                    self.composer = Composer::new();
+                }
             }
             Intent::Char(character) => match self.screen {
                 Screen::Chat => self.composer.insert(character),
@@ -308,5 +313,72 @@ impl App {
                 self.status.busy = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App::new(
+            Vec::new(),
+            Chat {
+                id: "ses-TESTTESTA".to_owned(),
+                model: "gpt-4o".to_owned(),
+                entries: Vec::new(),
+            },
+            Status {
+                model: "gpt-4o".to_owned(),
+                effort: "medium".to_owned(),
+                clients: 1,
+                queued: 0,
+                busy: false,
+                version: "0.0.9".to_owned(),
+                hint: true,
+            },
+        )
+    }
+
+    #[test]
+    fn ctrl_c_on_an_empty_composer_quits() {
+        let mut app = app();
+        app.apply(Intent::Interrupt);
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn ctrl_c_with_text_clears_the_composer_first() {
+        let mut app = app();
+        app.apply(Intent::Char('h'));
+        app.apply(Intent::Interrupt);
+        assert!(!app.quit);
+        assert!(app.composer.is_empty());
+        app.apply(Intent::Interrupt);
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn ctrl_c_during_a_turn_stops_it_without_quitting() {
+        let mut app = app();
+        app.apply(Intent::Char('h'));
+        app.apply(Intent::Submit);
+        assert!(app.status.busy);
+        app.apply(Intent::Interrupt);
+        assert!(!app.quit);
+        assert!(!app.status.busy);
+    }
+
+    #[test]
+    fn typing_moves_the_byte_cursor() {
+        let mut app = app();
+        for character in "abc".chars() {
+            app.apply(Intent::Char(character));
+        }
+        assert_eq!(app.composer.text, "abc");
+        assert_eq!(app.composer.cursor, 3);
+        app.apply(Intent::Backspace);
+        assert_eq!(app.composer.text, "ab");
+        assert_eq!(app.composer.cursor, 2);
     }
 }
