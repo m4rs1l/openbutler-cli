@@ -188,6 +188,44 @@ pub enum Command {
         #[arg(long)]
         file: Option<std::path::PathBuf>,
     },
+    /// Read the host's structured log (the log system's query surface).
+    Log {
+        /// Move a threshold instead of querying: error | warn | info | debug | trace.
+        #[arg(
+            long,
+            value_name = "LEVEL",
+            conflicts_with_all = ["level", "follow", "limit", "code", "since", "until", "event", "session"]
+        )]
+        set_level: Option<String>,
+        /// Only records of this level (error | warn | info | debug | trace).
+        #[arg(long)]
+        level: Option<String>,
+        /// Exact event name, e.g. door.first_event_timeout.
+        #[arg(long)]
+        event: Option<String>,
+        /// Only records carrying this session id.
+        #[arg(long)]
+        session: Option<String>,
+        /// Only records with this code, e.g. FirstEventTimeout.
+        #[arg(long)]
+        code: Option<String>,
+        /// Only records of this category (door, host, sidecar, provider);
+        /// with --set-level, the category whose threshold moves.
+        #[arg(long)]
+        category: Option<String>,
+        /// Earliest record, RFC 3339.
+        #[arg(long)]
+        since: Option<String>,
+        /// Latest record, RFC 3339.
+        #[arg(long)]
+        until: Option<String>,
+        /// How many records to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+        /// Keep printing new records until interrupted.
+        #[arg(long)]
+        follow: bool,
+    },
     /// Show recorded token use and cost.
     Usage {
         /// Window length in days.
@@ -391,6 +429,35 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             event,
             json,
         } => commands::logs::run(data_dir, lines as usize, file, level, event, json).await,
+        Command::Log {
+            set_level,
+            level,
+            event,
+            session,
+            code,
+            category,
+            since,
+            until,
+            limit,
+            follow,
+        } => {
+            commands::log::run(
+                data_dir,
+                commands::log::Args {
+                    set_level,
+                    level,
+                    event,
+                    session,
+                    code,
+                    category,
+                    since,
+                    until,
+                    limit,
+                    follow,
+                },
+            )
+            .await
+        }
         Command::Usage {
             days,
             session,
@@ -715,6 +782,97 @@ mod install_tests {
             Some(Command::Backup { json: true }) => {}
             _ => panic!("expected --json"),
         }
+    }
+
+    #[test]
+    fn log_defaults_to_twenty_and_carries_every_filter() {
+        match parse(&["openbutler", "log"]).command {
+            Some(Command::Log {
+                limit: 20,
+                follow: false,
+                set_level: None,
+                level: None,
+                event: None,
+                session: None,
+                code: None,
+                category: None,
+                since: None,
+                until: None,
+            }) => {}
+            _ => panic!("a bare log asks for the newest 20"),
+        }
+        match parse(&[
+            "openbutler",
+            "log",
+            "--level",
+            "debug",
+            "--event",
+            "door.first_event_timeout",
+            "--session",
+            "ses-CAFEBABE1",
+            "--code",
+            "FirstEventTimeout",
+            "--category",
+            "door",
+            "--since",
+            "2026-11-30T10:00:00Z",
+            "--until",
+            "2026-11-30T11:00:00Z",
+            "--limit",
+            "50",
+            "--follow",
+        ])
+        .command
+        {
+            Some(Command::Log {
+                limit: 50,
+                follow: true,
+                ..
+            }) => {}
+            _ => panic!("every filter must parse"),
+        }
+    }
+
+    #[test]
+    fn log_set_level_moves_a_threshold_and_clashes_with_query_filters() {
+        match parse(&[
+            "openbutler",
+            "log",
+            "--set-level",
+            "trace",
+            "--category",
+            "door",
+        ])
+        .command
+        {
+            Some(Command::Log {
+                set_level: Some(level),
+                category: Some(category),
+                ..
+            }) => {
+                assert_eq!(level, "trace");
+                assert_eq!(category, "door");
+            }
+            _ => panic!("expected set-level with a category"),
+        }
+        // Query-only flags cannot ride along: a level change is a different
+        // operation, not a filtered query.
+        assert!(
+            Cli::try_parse_from(["openbutler", "log", "--set-level", "trace", "--follow"]).is_err(),
+            "--set-level conflicts with --follow"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "log",
+                "--set-level",
+                "trace",
+                "--level",
+                "info"
+            ])
+            .is_err(),
+            "--set-level conflicts with the query's --level"
+        );
     }
 }
 

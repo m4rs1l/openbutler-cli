@@ -3222,3 +3222,212 @@ async fn backup_json_carries_the_report() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The fixture answer `logs.query` returns plus a record of the request
+/// payloads it saw, so a test can pin what the client put on the wire.
+fn log_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen_in = std::sync::Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        seen_in
+            .lock()
+            .unwrap()
+            .push(json!({ "action": request.action, "payload": request.payload }));
+        match request.action.as_str() {
+            "logs.query" => success(
+                request,
+                json!({
+                    "records": [
+                        {
+                            "schema": 1,
+                            "event": "door.first_event_timeout",
+                            "eventid": "log-aaaaaaaaaaaaaaaa",
+                            "ts": "2026-01-01T00:00:00.000Z",
+                            "level": "error",
+                            "title": "door.first_event_timeout",
+                            "description": "No event arrived before the first-event deadline.",
+                            "code": "FirstEventTimeout",
+                            "category": "door",
+                            "session": "ses-CAFEBABE1",
+                            "source": "daemon",
+                            "extra": { "call": "c-1" }
+                        },
+                        {
+                            "schema": 1,
+                            "event": "host.started",
+                            "eventid": "log-bbbbbbbbbbbbbbbb",
+                            "ts": "2026-11-30T19:00:00.000Z",
+                            "level": "info",
+                            "title": "host.started",
+                            "description": "The daemon process started and holds its entry lock.",
+                            "code": "",
+                            "category": "host",
+                            "source": "daemon"
+                        }
+                    ]
+                }),
+            ),
+            "logs.set-level" => success(
+                request,
+                json!({
+                    "enabled": true,
+                    "level": "debug",
+                    "categories": { "door": "trace" }
+                }),
+            ),
+            other => panic!("unexpected action {other}"),
+        }
+    });
+    (responder, seen)
+}
+
+#[tokio::test]
+async fn log_prints_the_hosts_records_as_jsonl_and_sends_the_filters() {
+    let dir = unique_dir("log-query");
+    let (responder, seen) = log_responder();
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Log {
+            set_level: None,
+            level: Some("error".to_owned()),
+            event: Some("door.first_event_timeout".to_owned()),
+            session: Some("ses-CAFEBABE1".to_owned()),
+            code: None,
+            category: None,
+            since: None,
+            until: None,
+            limit: 20,
+            follow: false,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    // JSONL: one host-built record per line, all fields carried through.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let first: Value = serde_json::from_str(lines[0]).expect("line one is JSON");
+    assert_eq!(first["eventid"], "log-aaaaaaaaaaaaaaaa");
+    assert_eq!(first["extra"]["call"], "c-1", "extra stays structured");
+    assert_eq!(first["session"], "ses-CAFEBABE1");
+    let second: Value = serde_json::from_str(lines[1]).expect("line two is JSON");
+    assert_eq!(second["event"], "host.started");
+
+    // The filters travelled: the host decided, the client only asked.
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["action"], "logs.query");
+    assert_eq!(requests[0]["payload"]["limit"], json!(20));
+    assert_eq!(requests[0]["payload"]["level"], json!("error"));
+    assert_eq!(
+        requests[0]["payload"]["event"],
+        json!("door.first_event_timeout")
+    );
+    assert_eq!(requests[0]["payload"]["session"], json!("ses-CAFEBABE1"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn log_set_level_prints_the_hosts_snapshot_and_its_payload() {
+    let dir = unique_dir("log-set-level");
+    let (responder, seen) = log_responder();
+    let _server = serve(&dir, responder);
+
+    let raw = execute(
+        Command::Log {
+            set_level: Some("trace".to_owned()),
+            level: None,
+            event: None,
+            session: None,
+            code: None,
+            category: Some("door".to_owned()),
+            since: None,
+            until: None,
+            limit: 20,
+            follow: false,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    let snapshot: Value = serde_json::from_str(&raw).expect("the snapshot is JSON");
+    assert_eq!(snapshot["level"], "debug");
+    assert_eq!(snapshot["categories"]["door"], "trace");
+
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests[0]["action"], "logs.set-level");
+    assert_eq!(requests[0]["payload"]["level"], json!("trace"));
+    assert_eq!(requests[0]["payload"]["category"], json!("door"));
+    assert!(
+        requests[0]["payload"].get("limit").is_none(),
+        "a level change is not a query"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn log_follow_polls_until_the_host_goes_away() {
+    let dir = unique_dir("log-follow");
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_in = std::sync::Arc::clone(&calls);
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        let nth = calls_in.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if nth >= 2 {
+            // The host went away: the command must end with its error,
+            // not spin forever on a dead pipe.
+            return DaemonResponse::Failure {
+                version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
+                id: request.id.clone(),
+                ok: false,
+                error: "The background host is not running.".to_owned(),
+            };
+        }
+        success(
+            request,
+            json!({
+                "records": [{
+                    "schema": 1,
+                    "event": "host.started",
+                    "eventid": "log-follow00000001",
+                    "ts": "2026-11-30T19:00:00.000Z",
+                    "level": "info",
+                    "title": "host.started",
+                    "description": "started",
+                    "code": "",
+                    "category": "host",
+                    "source": "daemon"
+                }]
+            }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let error = execute(
+        Command::Log {
+            set_level: None,
+            level: None,
+            event: None,
+            session: None,
+            code: None,
+            category: None,
+            since: None,
+            until: None,
+            limit: 20,
+            follow: true,
+        },
+        &dir,
+    )
+    .await
+    .expect_err("a dead host must end the follow loop");
+    assert!(error.to_string().contains("not running"), "{error}");
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) >= 3,
+        "the loop must have polled at least twice before failing"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
