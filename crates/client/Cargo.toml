@@ -19,3 +19,7 @@ serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["io-util", "net", "time"] }
 tokio-tungstenite = "0.29"
+# remote.rs mints temp paths for the private credential file; the unix half
+# of that code never compiled on a Windows-only check, so the dependency
+# lives here with the code that uses it.
+uuid = { version = "1.29.3", features = ["v4"] }
