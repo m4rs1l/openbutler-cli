@@ -3,3 +3,8 @@
 .env
 
 /docs/
+
+# The native library the interactive surface links. It is downloaded, not built,
+# and it is far too large to keep in git: `scripts/fetch-opentui.ps1` puts it
+# here and the build finds it through OPENTUI_LIB_DIR.
+/vendor/

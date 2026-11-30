@@ -18,11 +18,15 @@ use std::path::Path;
 use futures_util::{SinkExt, StreamExt};
 use openbutler_protocol::BackendTarget;
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::constants::CLIENT_CONNECT_TIMEOUT_MS;
+use openbutler_protocol::constants::{
+    ATTACH_REQUEST_TIMEOUT_MS, AUTH_HANDSHAKE_TIMEOUT_MS, CLIENT_CONNECT_TIMEOUT_MS,
+    HOST_LOAD_DEADLINE_MS, REQUEST_TIMEOUT_MS,
+};
 use openbutler_protocol::endpoint::ResolvedEndpoint;
+use openbutler_protocol::payload::check_json_budget;
 use openbutler_protocol::{
-    DaemonEvent, DaemonRequest, DaemonResponse, FrameDecoder, MAX_DAEMON_FRAME_BYTES,
-    validate_response,
+    DAEMON_PROTOCOL_VERSION, DaemonEvent, DaemonRequest, DaemonResponse, FrameDecoder,
+    MAX_DAEMON_FRAME_BYTES, ValidationError, validate_event, validate_response,
 };
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -57,7 +61,10 @@ pub enum ClientError {
     StrayResponse { id: String },
     /// The response failed the envelope's own response gate.
     #[error("daemon response violates the contract: {0}")]
-    Response(#[from] openbutler_protocol::ValidationError),
+    Response(#[from] ValidationError),
+    /// A request exceeded its transport deadline.
+    #[error("daemon request {action} timed out after {timeout_ms} ms")]
+    Timeout { action: String, timeout_ms: u64 },
     /// The stored backend cannot be used (the message names the file).
     #[error("{0}")]
     Backend(String),
@@ -180,13 +187,19 @@ impl Client {
     pub async fn connect_local(data_dir: &Path) -> Result<Self, ClientError> {
         let resolved = openbutler_protocol::endpoint::endpoint_for(data_dir);
         let endpoint = resolved.socket_name();
-        let stream = dial(&resolved)
-            .await
-            .map_err(|source| ClientError::Unreachable {
-                endpoint: endpoint.clone(),
-                data_dir: data_dir.display().to_string(),
-                source,
-            })?;
+        let connect = tokio::time::timeout(
+            std::time::Duration::from_millis(CLIENT_CONNECT_TIMEOUT_MS),
+            dial(&resolved),
+        )
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "the connection timed out")
+        })?;
+        let stream = connect.map_err(|source| ClientError::Unreachable {
+            endpoint: endpoint.clone(),
+            data_dir: data_dir.display().to_string(),
+            source,
+        })?;
         Ok(Self::with_transport(
             Transport::Local(stream),
             data_dir,
@@ -279,34 +292,44 @@ impl Client {
     where
         F: FnMut(DaemonEvent),
     {
-        let mut bytes = serde_json::to_vec(request)?;
-        bytes.push(b'\n');
-        self.transport.write_all(&bytes).await?;
-        loop {
-            let frame = match self.next_frame().await? {
-                Some(frame) => frame,
-                None => {
-                    return Err(ClientError::Io(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "daemon closed the connection before answering",
-                    )));
+        let timeout_ms = request_timeout_ms(&request.action);
+        let result = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), async {
+            let mut bytes = serde_json::to_vec(request)?;
+            bytes.push(b'\n');
+            self.transport.write_all(&bytes).await?;
+            loop {
+                let frame = match self.next_frame().await? {
+                    Some(frame) => frame,
+                    None => {
+                        return Err(ClientError::Io(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "daemon closed the connection before answering",
+                        )));
+                    }
+                };
+                check_json_budget(&frame).map_err(ClientError::Response)?;
+                let value: serde_json::Value = serde_json::from_slice(&frame)?;
+                if value.get("event").is_some() {
+                    let event: DaemonEvent = serde_json::from_value(value)?;
+                    validate_event(&event, DAEMON_PROTOCOL_VERSION)?;
+                    on_event(event);
+                    continue;
                 }
-            };
-            let value: serde_json::Value = serde_json::from_slice(&frame)?;
-            if value.get("event").is_some() {
-                let event: DaemonEvent = serde_json::from_value(value)?;
-                on_event(event);
-                continue;
+                let response: DaemonResponse = serde_json::from_value(value)?;
+                if response.id() != request.id {
+                    return Err(ClientError::CorrelationMismatch {
+                        expected: request.id.clone(),
+                    });
+                }
+                validate_response(&response, request.version)?;
+                return Ok(response);
             }
-            let response: DaemonResponse = serde_json::from_value(value)?;
-            if response.id() != request.id {
-                return Err(ClientError::CorrelationMismatch {
-                    expected: request.id.clone(),
-                });
-            }
-            validate_response(&response, request.version)?;
-            return Ok(response);
-        }
+        })
+        .await;
+        result.map_err(|_| ClientError::Timeout {
+            action: request.action.clone(),
+            timeout_ms,
+        })?
     }
 
     /// One request whose answer must be a success: the admission steps use
@@ -331,9 +354,12 @@ impl Client {
                 )));
             }
         };
+        check_json_budget(&frame).map_err(ClientError::Response)?;
         let value: serde_json::Value = serde_json::from_slice(&frame)?;
         if value.get("event").is_some() {
-            return Ok(serde_json::from_value(value)?);
+            let event: DaemonEvent = serde_json::from_value(value)?;
+            validate_event(&event, DAEMON_PROTOCOL_VERSION)?;
+            return Ok(event);
         }
         let response: DaemonResponse = serde_json::from_value(value)?;
         Err(ClientError::StrayResponse {
@@ -372,6 +398,15 @@ impl Client {
     /// The data directory this connection belongs to.
     pub fn data_dir(&self) -> &str {
         &self.data_dir
+    }
+}
+
+fn request_timeout_ms(action: &str) -> u64 {
+    match action {
+        "auth" | "login" => AUTH_HANDSHAKE_TIMEOUT_MS,
+        "attach" => ATTACH_REQUEST_TIMEOUT_MS,
+        "session.load" => HOST_LOAD_DEADLINE_MS,
+        _ => REQUEST_TIMEOUT_MS,
     }
 }
 
@@ -414,4 +449,18 @@ async fn dial(resolved: &ResolvedEndpoint) -> std::io::Result<Stream> {
 #[cfg(not(windows))]
 async fn dial(resolved: &ResolvedEndpoint) -> std::io::Result<Stream> {
     Stream::connect(resolved.socket_name()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_deadlines_follow_the_protocol_matrix() {
+        assert_eq!(request_timeout_ms("auth"), AUTH_HANDSHAKE_TIMEOUT_MS);
+        assert_eq!(request_timeout_ms("login"), AUTH_HANDSHAKE_TIMEOUT_MS);
+        assert_eq!(request_timeout_ms("attach"), ATTACH_REQUEST_TIMEOUT_MS);
+        assert_eq!(request_timeout_ms("session.load"), HOST_LOAD_DEADLINE_MS);
+        assert_eq!(request_timeout_ms("status"), REQUEST_TIMEOUT_MS);
+    }
 }

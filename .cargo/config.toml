@@ -1,0 +1,7 @@
+# The interactive surface links a platform native library that Cargo does not
+# build. `scripts/fetch-opentui.ps1` (or `.sh`) puts the archive for this
+# platform here; OPENTUI_LIB_DIR tells opentui-sys where it is. The version in
+# the directory must match the `opentui` crate, and the build checks that.
+[env]
+OPENTUI_LIB_DIR = { value = "vendor/opentui-native", relative = true }
+OPENTUI_LIB_HINT = "run scripts/fetch-opentui.ps1 (or .sh) to download the native library"

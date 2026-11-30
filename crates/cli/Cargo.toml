@@ -12,13 +12,23 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+# The live probe drives the real adapter against a real host; it needs the
+# surface's crate, so it only builds when the surface does.
+[[example]]
+name = "session_probe"
+required-features = ["tui"]
+
+[features]
+# The interactive surface is opt-in: it links a platform native library that
+# every other build would otherwise have to fetch and carry.
+tui = ["dep:openbutler-tui"]
+
 [dependencies]
+openbutler-tui = { path = "../tui", optional = true }
 chrono = "0.4.45"
 clap = { version = "4.6.9", features = ["derive"] }
-crossterm = "0.29.0"
-openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "c468a9a8a1409822ac0782ec0a3c5d1b91691900", version = "0.0.1" }
-ratatui = "0.30.2"
-unicode-width = "0.2"
+openbutler-client = { path = "../client" }
+openbutler-protocol = { workspace = true }
 rpassword = "7.5.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
