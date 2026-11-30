@@ -3163,3 +3163,62 @@ async fn sessions_search_json_prints_the_raw_answer() {
     assert_eq!(value["dropped"], json!(["the"]));
     assert!(text.contains("\"snippet\""), "{text}");
 }
+
+/// The fixture answer `admin.backup` returns: the composed screen and the
+/// report fields, exactly as the host answers them. Each test binds its own
+/// one-shot server, so the responder is built per test.
+fn backup_responder() -> Responder {
+    Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "admin.backup" => success(
+            request,
+            json!({
+                "path": "/ob/backups/20261130-183000",
+                "entries": [{ "name": "state.db", "bytes": 4096 }],
+                "bytes": 4096,
+                "database": "ok",
+                "lines": [
+                    {
+                        "tone": "success",
+                        "text": "Backup written to /ob/backups/20261130-183000"
+                    },
+                    {
+                        "tone": "info",
+                        "text": "Restore with the host stopped: replace the data directory with this folder."
+                    }
+                ]
+            }),
+        ),
+        other => panic!("unexpected action {other}"),
+    })
+}
+
+#[tokio::test]
+async fn backup_prints_the_hosts_composed_lines() {
+    let dir = unique_dir("backup");
+    let _server = serve(&dir, backup_responder());
+
+    let text = execute(Command::Backup { json: false }, &dir)
+        .await
+        .unwrap();
+    assert!(
+        text.contains("Backup written to /ob/backups/20261130-183000"),
+        "{text}"
+    );
+    assert!(text.contains("Restore with the host stopped"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn backup_json_carries_the_report() {
+    let dir = unique_dir("backup-json");
+    let _server = serve(&dir, backup_responder());
+
+    let raw = execute(Command::Backup { json: true }, &dir).await.unwrap();
+    let report: Value = serde_json::from_str(&raw).expect("a JSON report");
+    assert_eq!(report["path"], json!("/ob/backups/20261130-183000"));
+    assert_eq!(report["bytes"], json!(4096));
+    assert_eq!(report["database"], json!("ok"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -5,6 +5,7 @@
 pub mod about;
 pub mod admin;
 pub mod approve;
+pub mod backup;
 pub mod config;
 pub mod connect;
 pub mod daemon;

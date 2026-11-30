@@ -220,6 +220,13 @@ pub enum Command {
     /// Version, shell, runtime and the configuration paths.
     About,
 
+    /// Snapshot the host data directory into a timestamped backup.
+    Backup {
+        /// Emit the machine-readable report instead of the render.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// List the global Agent Skills this machine offers.
     Skills,
 
@@ -398,6 +405,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         Command::Mcp { action } => commands::mcp::run(data_dir, action).await,
         Command::Config => commands::config::run(data_dir).await,
         Command::About => commands::about::run(data_dir).await,
+        Command::Backup { json } => commands::backup::run(data_dir, json).await,
 
         Command::Skills => commands::skills::run(data_dir).await,
         Command::Keys { command } => {
@@ -694,6 +702,18 @@ mod install_tests {
                 command: Some(DaemonCommand::Uninstall),
             }) => {}
             _ => panic!("expected daemon uninstall"),
+        }
+    }
+
+    #[test]
+    fn backup_takes_only_the_json_flag() {
+        match parse(&["openbutler", "backup"]).command {
+            Some(Command::Backup { json: false }) => {}
+            _ => panic!("expected a plain backup"),
+        }
+        match parse(&["openbutler", "backup", "--json"]).command {
+            Some(Command::Backup { json: true }) => {}
+            _ => panic!("expected --json"),
         }
     }
 }
