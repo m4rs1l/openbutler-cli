@@ -13,7 +13,6 @@ pub mod daemon;
 pub mod keys;
 pub mod ledger;
 pub mod log;
-pub mod logs;
 pub mod mcp;
 pub mod models;
 pub mod permissions;

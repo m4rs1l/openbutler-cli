@@ -170,24 +170,6 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
     },
-    /// Read the machine log's tail.
-    Logs {
-        /// error | warn | info | debug (host records only).
-        #[arg(long)]
-        level: Option<String>,
-        /// Exact event name, e.g. host.started.
-        #[arg(long)]
-        event: Option<String>,
-        /// Print the raw JSON records instead of the human line.
-        #[arg(long = "json")]
-        json: bool,
-        /// How many tail lines to show.
-        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=100_000))]
-        lines: u32,
-        /// Read this file instead of the daemon's captured output.
-        #[arg(long)]
-        file: Option<std::path::PathBuf>,
-    },
     /// Read the host's structured log (the log system's query surface).
     Log {
         /// Move a threshold instead of querying: error | warn | info | debug | trace.
@@ -443,13 +425,6 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             limit,
         } => commands::models::list(data_dir, provider, filter, limit).await,
         Command::Restart => commands::daemon::restart(data_dir).await,
-        Command::Logs {
-            lines,
-            file,
-            level,
-            event,
-            json,
-        } => commands::logs::run(data_dir, lines as usize, file, level, event, json).await,
         Command::Log {
             set_level,
             level,
@@ -786,6 +761,19 @@ mod install_tests {
             }) => assert!(password_stdin, "the flag turns the prompt off"),
             _ => panic!("expected admin create"),
         }
+    }
+
+    /// The removal is pinned by absence: the old `logs` command must not
+    /// parse, because `log` owns the whole log surface now.
+    #[test]
+    fn logs_command_is_gone() {
+        use clap::Parser;
+        let error = match Cli::try_parse_from(["openbutler", "logs"]) {
+            Ok(_) => panic!("`logs` was removed; `log` owns the log surface now"),
+            Err(error) => error,
+        };
+        let text = error.to_string();
+        assert!(text.contains("unrecognized subcommand"), "{text}");
     }
 
     #[test]

@@ -84,7 +84,6 @@ openbutler connect --forget                   # back to the local host
 | `stop`, `restart` | Short spellings for the daemon lifecycle commands |
 | `uninstall [--purge] [--dry-run] [--force]` | Remove the program; the data stays unless `--purge` |
 | `approve [<n>]` | List auto-review denials or retry one exactly once |
-| `logs [--lines N] [--file PATH]` | The machine log's tail (`--level`, `--event`, `--json`) |
 | `usage` | Recorded token use and cost |
 | `events`, `actions` | The durable ledgers, with `retry` and `prune` |
 | `config` | Providers, default model, readiness |
