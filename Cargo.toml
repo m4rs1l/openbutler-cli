@@ -17,7 +17,7 @@ opentui = "0.9.9"
 
 # The wire contract. Declared here once so the client ring and every crate
 # above it pin the same revision.
-openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "9ed82d0628639d2bac56c5231f25dd67e3c457fd", version = "0.0.1" }
+openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "8c3983ee1bd8aa85c841ba91d0b6946c66702e85", version = "0.0.1" }
 
 # Workspace-wide lints. Crates opt in with `[lints] workspace = true`.
 [workspace.lints.rust]

@@ -226,6 +226,27 @@ pub enum Command {
         #[arg(long)]
         follow: bool,
     },
+    /// Read the audit chain (append-only evidence of who did what).
+    Audit {
+        /// Exact audit event, e.g. audit.key_changed (sent as `event`).
+        #[arg(long)]
+        action: Option<String>,
+        /// Who acted: a device session id, `local`, or a username.
+        #[arg(long)]
+        actor: Option<String>,
+        /// How it ended: ok | denied | failed.
+        #[arg(long)]
+        result: Option<String>,
+        /// Earliest record, RFC 3339.
+        #[arg(long)]
+        since: Option<String>,
+        /// Latest record, RFC 3339.
+        #[arg(long)]
+        until: Option<String>,
+        /// How many records to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+    },
     /// Show recorded token use and cost.
     Usage {
         /// Window length in days.
@@ -454,6 +475,27 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     until,
                     limit,
                     follow,
+                },
+            )
+            .await
+        }
+        Command::Audit {
+            action,
+            actor,
+            result,
+            since,
+            until,
+            limit,
+        } => {
+            commands::audit::run(
+                data_dir,
+                commands::audit::Args {
+                    action,
+                    actor,
+                    result,
+                    since,
+                    until,
+                    limit,
                 },
             )
             .await
@@ -830,6 +872,50 @@ mod install_tests {
                 ..
             }) => {}
             _ => panic!("every filter must parse"),
+        }
+    }
+
+    #[test]
+    fn audit_defaults_to_twenty_and_carries_its_filters() {
+        match parse(&["openbutler", "audit"]).command {
+            Some(Command::Audit {
+                limit: 20,
+                action: None,
+                actor: None,
+                result: None,
+                since: None,
+                until: None,
+            }) => {}
+            _ => panic!("a bare audit asks for the newest 20"),
+        }
+        match parse(&[
+            "openbutler",
+            "audit",
+            "--action",
+            "audit.key_changed",
+            "--actor",
+            "local",
+            "--result",
+            "denied",
+            "--since",
+            "2026-11-30T10:00:00Z",
+            "--until",
+            "2026-11-30T11:00:00Z",
+            "--limit",
+            "5",
+        ])
+        .command
+        {
+            Some(Command::Audit {
+                limit: 5,
+                action: Some(action),
+                result: Some(result),
+                ..
+            }) => {
+                assert_eq!(action, "audit.key_changed");
+                assert_eq!(result, "denied");
+            }
+            _ => panic!("every audit filter must parse"),
         }
     }
 

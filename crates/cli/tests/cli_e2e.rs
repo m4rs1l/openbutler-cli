@@ -3431,3 +3431,105 @@ async fn log_follow_polls_until_the_host_goes_away() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn audit_prints_jsonl_and_maps_action_to_the_event_filter() {
+    let dir = unique_dir("audit-query");
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen_in = std::sync::Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        seen_in
+            .lock()
+            .unwrap()
+            .push(json!({ "action": request.action, "payload": request.payload }));
+        match request.action.as_str() {
+            "audit.query" => success(
+                request,
+                json!({
+                    "records": [{
+                        "schema": 1,
+                        "eventid": "log-audit0000000001",
+                        "ts": "2026-11-30T20:00:00.000Z",
+                        "event": "audit.key_changed",
+                        "actor": "dev-ABCDEF123",
+                        "target": "openai",
+                        "result": "ok",
+                        "code": "",
+                        "source": "tcp",
+                        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "abc123"
+                    }]
+                }),
+            ),
+            other => panic!("unexpected action {other}"),
+        }
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Audit {
+            action: Some("audit.key_changed".to_owned()),
+            actor: Some("dev-ABCDEF123".to_owned()),
+            result: None,
+            since: None,
+            until: None,
+            limit: 20,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    let record: Value = serde_json::from_str(lines[0]).expect("JSONL line");
+    assert_eq!(record["event"], "audit.key_changed");
+    assert_eq!(record["hash"], "abc123", "the chain link travels intact");
+
+    // The wire: --action maps to the payload's event field (the envelope
+    // already claims `action`), --actor rides along.
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests[0]["action"], "audit.query");
+    assert_eq!(requests[0]["payload"]["event"], json!("audit.key_changed"));
+    assert_eq!(requests[0]["payload"]["actor"], json!("dev-ABCDEF123"));
+    assert_eq!(requests[0]["payload"]["limit"], json!(20));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn audit_refusals_surface_as_the_hosts_sentence() {
+    let dir = unique_dir("audit-refusal");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "audit.query" => DaemonResponse::Failure {
+            version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "limit must be a whole number between 1 and 1000.".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let error = execute(
+        Command::Audit {
+            action: None,
+            actor: None,
+            result: None,
+            since: None,
+            until: None,
+            limit: 0,
+        },
+        &dir,
+    )
+    .await
+    .expect_err("the host refuses a bad limit");
+    assert!(
+        error
+            .to_string()
+            .contains("whole number between 1 and 1000"),
+        "{error}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
