@@ -60,14 +60,22 @@ fn unique_dir(tag: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    // The one path every side derives its endpoint from, canonical: a temp
+    // that resolves differently (8.3 short names on CI, junctions, macOS
+    // symlinks) must not split the mock's bind from the client's dial.
+    openbutler_cli::data_dir::canonical_absolute(&dir)
 }
 
 /// Binds the derived endpoint first (so the dial cannot race the bind),
 /// then serves frames until the client hangs up.
 #[cfg(windows)]
 fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
-    let name = openbutler_protocol::endpoint::endpoint_for(dir).socket_name();
+    // The client's command paths canonicalize the data dir before deriving
+    // the endpoint (a TEMP with an 8.3 short name or a junction must hash
+    // identically on both sides), so the mock binds exactly what the client
+    // will dial.
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let name = openbutler_protocol::endpoint::endpoint_for(&dir).socket_name();
     let mut options = tokio::net::windows::named_pipe::ServerOptions::new();
     options.first_pipe_instance(true);
     let server = options.create(&name).unwrap();
@@ -80,7 +88,10 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
 
 #[cfg(not(windows))]
 fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
-    let path = openbutler_protocol::endpoint::endpoint_for(dir)
+    // Same canonicalization as the client's dial path: a symlinked temp
+    // (macOS `/tmp` -> `/private/tmp`) must hash to the same socket.
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let path = openbutler_protocol::endpoint::endpoint_for(&dir)
         .target()
         .clone();
     let openbutler_protocol::endpoint::Endpoint::UnixSocket(path) = path else {
