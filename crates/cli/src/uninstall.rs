@@ -437,6 +437,10 @@ fn profiles() -> Vec<PathBuf> {
         for name in [".profile", ".bashrc", ".zshrc"] {
             files.push(home.join(name));
         }
+        // fish: the installer writes its own line into config.fish, and the
+        // strip below removes any line carrying our comment, shell syntax or
+        // not.
+        files.push(home.join(".config").join("fish").join("config.fish"));
     }
     files
 }
