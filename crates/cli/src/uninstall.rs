@@ -139,7 +139,7 @@ pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> 
     let install_dir = install_dir(&exe);
     let bin_dir = install_dir.as_ref().map(|root| root.join("bin"));
     let host_program = host_binary(crate::commands::daemon::resolve_daemon_exe().ok(), &exe);
-    let autostart = crate::autostart::installed(&host_program);
+    let autostart = autostart_installed(&host_program);
     let host_running = crate::commands::daemon::status(data_dir).await.is_ok();
     let targets = Targets {
         install_dir: install_dir.clone(),
@@ -189,9 +189,20 @@ pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> 
         confirm(options.purge)?;
     }
 
-    if host_running {
+    // The login entry goes first, while a host can still answer: the daemon
+    // owns the machine change, so a stopped host is started for this one
+    // call and stopped again below when it was not running before.
+    let mut started_here = false;
+    if autostart {
+        if !host_running {
+            crate::commands::daemon::start(data_dir, None, false).await?;
+            started_here = true;
+        }
+        lines.push(daemon_uninstall_sentence(data_dir).await?);
+    }
+    if host_running || started_here {
         let stopped = crate::commands::daemon::stop(data_dir).await;
-        if must_abort(host_running, stopped.is_ok()) {
+        if must_abort(true, stopped.is_ok()) {
             let reason = match &stopped {
                 Err(error) => error.to_string(),
                 Ok(text) => text.clone(),
@@ -201,9 +212,6 @@ pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> 
             )));
         }
         lines.push(ui::success("Background host stopped."));
-    }
-    if autostart {
-        lines.push(crate::autostart::uninstall(&host_program)?);
     }
     if let Some(bin) = &targets.bin_dir {
         lines.extend(remove_paths(bin)?);
@@ -273,6 +281,88 @@ fn confirm(purge: bool) -> Result<(), CliError> {
             "Cancelled. Nothing was removed.".to_owned(),
         ))
     }
+}
+
+/// The host's removal sentence: the action is asked of a running host.
+async fn daemon_uninstall_sentence(data_dir: &Path) -> Result<String, CliError> {
+    let result = crate::commands::ask(data_dir, "daemon.uninstall").await?;
+    match result.get("sentence").and_then(|value| value.as_str()) {
+        Some(sentence) => Ok(sentence.to_owned()),
+        None => Err(CliError::Answer(
+            "daemon.uninstall did not carry a sentence.".to_owned(),
+        )),
+    }
+}
+
+/// Whether a login entry this product owns is present. Read-only: the
+/// preview must work with the host stopped, and reading what sits on the
+/// machine is not the machine change the host owns - the write side lives
+/// behind `daemon.install` / `daemon.uninstall`.
+fn autostart_installed(program: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        run_value()
+            .map(|value| run_value_is_ours(&value, program))
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = program;
+        unit_dir()
+            .map(|dir| {
+                dir.join("systemd")
+                    .join("user")
+                    .join("openbutler.service")
+                    .is_file()
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = program;
+        false
+    }
+}
+
+/// The per-user Run value this product's entry would live under.
+#[cfg(windows)]
+fn run_value() -> Option<String> {
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let output = std::process::Command::new("reg")
+        .args(["query", RUN_KEY, "/v", "OpenButler"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_run_value(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The value line of a `reg query` answer: name, type, data.
+#[cfg(windows)]
+fn parse_run_value(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("OpenButler"))
+        .and_then(|line| line.split("REG_SZ").nth(1))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Whether an existing value already points at this host binary.
+#[cfg(windows)]
+fn run_value_is_ours(value: &str, program: &std::path::Path) -> bool {
+    value.contains(&program.display().to_string())
+}
+
+/// `$XDG_CONFIG_HOME`, else `~/.config`: where the systemd user unit lives.
+#[cfg(target_os = "linux")]
+fn unit_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty())?;
+    Some(std::path::PathBuf::from(home).join(".config"))
 }
 
 /// Strips the PATH entry from whatever holds it on this platform.
@@ -384,6 +474,25 @@ fn deferred_removal(directory: &Path) -> Result<(), CliError> {
 mod tests {
     use super::{install_dir, remove_path_entry, strip_profile_line};
     use std::path::Path;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_login_entry_probe_reads_our_value_and_refuses_a_foreign_one() {
+        let stdout = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    OpenButler    REG_SZ    \"C:\\bin\\openbutlerd.exe\"\r\n\r\n";
+        assert_eq!(
+            super::parse_run_value(stdout).as_deref(),
+            Some("\"C:\\bin\\openbutlerd.exe\"")
+        );
+        assert_eq!(super::parse_run_value("no value here"), None);
+        assert!(super::run_value_is_ours(
+            "\"C:\\build\\bin\\openbutlerd.exe\"",
+            Path::new(r"C:\build\bin\openbutlerd.exe")
+        ));
+        assert!(!super::run_value_is_ours(
+            "wscript.exe \"C:\\Users\\me\\openbutler\\autostart\\openbutler-logon.vbs\"",
+            Path::new("C:/build/bin/openbutlerd.exe")
+        ));
+    }
 
     #[test]
     fn the_login_entry_runs_the_host_when_it_is_there() {

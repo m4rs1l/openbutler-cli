@@ -4,17 +4,25 @@
 //! envelopes from `openbutler-protocol`, and renders the state the daemon
 //! computed. No rule, filter, or count is produced here.
 
-pub mod app;
-pub mod autostart;
-pub mod client;
+//! the daemon through the same code these commands do, and neither crate owns the
+// other.
+pub use openbutler_client as client;
+pub use openbutler_client::remote;
 pub mod commands;
 pub mod data_dir;
-pub mod remote;
+pub mod settings;
 pub mod ui;
 pub mod uninstall;
 
+/// The surface's adapter over the client ring. Only a build that carries the
+/// surface has anything to adapt.
+#[cfg(feature = "tui")]
+pub mod backend;
+
 use commands::run;
-use std::io::{IsTerminal, Write};
+#[cfg(feature = "tui")]
+use std::io::IsTerminal;
+use std::io::Write;
 
 use clap::Parser;
 
@@ -343,8 +351,8 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             DaemonCommand::Start { listen, no_listen } => {
                 commands::daemon::start(data_dir, listen, no_listen).await
             }
-            DaemonCommand::Install => commands::daemon::install(),
-            DaemonCommand::Uninstall => commands::daemon::uninstall(),
+            DaemonCommand::Install => commands::daemon::install(data_dir).await,
+            DaemonCommand::Uninstall => commands::daemon::uninstall(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {
@@ -517,28 +525,13 @@ pub fn main_entry() -> std::process::ExitCode {
     } else {
         cli.command
     };
-    // Bare `openbutler` on a terminal is the interactive surface; on a
-    // pipe or in CI it never opens one, so usage is all it prints.
-    if command.is_none() && std::io::stdout().is_terminal() {
-        let runtime = match tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                eprintln!("openbutler: cannot start the async runtime: {error}");
-                return std::process::ExitCode::from(1);
-            }
-        };
-        return match runtime.block_on(crate::app::run()) {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("openbutler: {error}");
-                std::process::ExitCode::from(1)
-            }
-        };
-    }
     let Some(command) = command else {
+        // On a terminal, a build that carries the surface opens it; every other
+        // build, and every pipe, prints usage and stops.
+        #[cfg(feature = "tui")]
+        if std::io::stdout().is_terminal() {
+            return run_surface();
+        }
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
         let mut command = <Cli as clap::CommandFactory>::command();
@@ -602,6 +595,45 @@ pub fn main_entry() -> std::process::ExitCode {
     match outcome {
         Ok(0) => std::process::ExitCode::SUCCESS,
         Ok(code) => std::process::ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Err(error) => {
+            eprintln!("openbutler: {error}");
+            std::process::ExitCode::from(1)
+        }
+    }
+}
+
+/// Opens the interactive surface on a terminal.
+///
+/// The host is dialled and a chat is bound *before* the terminal is touched. A
+/// surface with no host is not a screen: there is nothing to show and nothing
+/// to say, so the refusal is one line on stderr and a non-zero exit, exactly
+/// like every other command that cannot reach its daemon.
+#[cfg(feature = "tui")]
+fn run_surface() -> std::process::ExitCode {
+    let data_dir = data_dir::data_dir();
+    let session = match openbutler_tui::session::Session::open(move || async move {
+        backend::ClientBackend::connect(&data_dir).await
+    }) {
+        Ok(session) => session,
+        Err(error) => {
+            eprintln!("openbutler: {error}");
+            return std::process::ExitCode::from(1);
+        }
+    };
+    let path = settings::settings_path();
+    let chosen = settings::load_theme(&path);
+    let save = move |theme: &str| {
+        if let Err(error) = settings::save_theme(&path, theme) {
+            // A theme that cannot be remembered does not stop the session.
+            eprintln!("openbutler: could not save the theme: {error}");
+        }
+    };
+    let options = openbutler_tui::Options {
+        theme: Some(chosen.unwrap_or_else(|| "dark".to_owned())),
+        save_theme: Some(Box::new(save)),
+    };
+    match openbutler_tui::run_with(session, options) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("openbutler: {error}");
             std::process::ExitCode::from(1)

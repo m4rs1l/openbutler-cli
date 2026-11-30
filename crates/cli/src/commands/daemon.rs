@@ -682,17 +682,40 @@ async fn status_pid(data_dir: &Path) -> Result<u32, CliError> {
 
 /// Registers the login entry that starts the host at sign-in.
 ///
-/// The entry runs `openbutlerd`, never this client: a login must not open a
-/// terminal window, and the host is the thing that outlives the session.
-pub fn install() -> Result<String, CliError> {
-    let entry = crate::autostart::Entry::new(resolve_daemon_exe()?);
-    crate::autostart::install(&entry)
+/// The machine change is the host's (`daemon.install`): this client asks
+/// over the local pipe and prints the sentence the host answers. A quiet
+/// pipe means the host is down, so it is started first - the entry being
+/// registered is exactly the process that should be running anyway.
+pub async fn install(data_dir: &Path) -> Result<String, CliError> {
+    let result = ask_live(data_dir, "daemon.install").await?;
+    sentence_of(result, "daemon.install")
 }
 
 /// Removes the login entry. Idempotent: nothing to remove is still success,
-/// and an entry that belongs to another command is left alone.
-pub fn uninstall() -> Result<String, CliError> {
-    crate::autostart::uninstall(&resolve_daemon_exe()?)
+/// and an entry that belongs to another command is refused by the host's
+/// own guard, unchanged.
+pub async fn uninstall(data_dir: &Path) -> Result<String, CliError> {
+    let result = ask_live(data_dir, "daemon.uninstall").await?;
+    sentence_of(result, "daemon.uninstall")
+}
+
+/// The host must answer this one: when the pipe is quiet the host is down,
+/// so it is started and the action is asked of the running host.
+async fn ask_live(data_dir: &Path, action: &str) -> Result<serde_json::Value, CliError> {
+    if status(data_dir).await.is_err() {
+        start(data_dir, None, false).await?;
+    }
+    commands::ask(data_dir, action).await
+}
+
+/// The host's `{sentence}` answer, decoded to the line the client prints.
+fn sentence_of(result: serde_json::Value, action: &str) -> Result<String, CliError> {
+    match result.get("sentence").and_then(|value| value.as_str()) {
+        Some(sentence) => Ok(sentence.to_owned()),
+        None => Err(CliError::Answer(format!(
+            "{action} did not carry a sentence."
+        ))),
+    }
 }
 
 #[cfg(test)]

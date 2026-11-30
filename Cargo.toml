@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cli"]
+members = ["crates/cli", "crates/client", "crates/tui"]
 
 [workspace.package]
 version = "0.0.9"
@@ -10,6 +10,14 @@ license = "MIT"
 # Every dependency version is declared exactly once, here. Crates opt in with
 # `dep = { workspace = true }`.
 [workspace.dependencies]
+# The interactive surface's engine: a native renderer with a component tree and
+# flexbox layout. It links a platform native library, which is why the surface
+# is a feature instead of a dependency of every build.
+opentui = "0.9.9"
+
+# The wire contract. Declared here once so the client ring and every crate
+# above it pin the same revision.
+openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "460ce973321e5eddbe4f3fa39d265edefa902e59", version = "0.0.1" }
 
 # Workspace-wide lints. Crates opt in with `[lints] workspace = true`.
 [workspace.lints.rust]
