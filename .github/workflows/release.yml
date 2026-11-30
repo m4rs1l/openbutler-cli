@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +58,16 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             native_os: windows
+            native_arch: x64
+          - asset: darwin-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            native_os: darwin
+            native_arch: arm64
+          - asset: darwin-amd64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            native_os: darwin
             native_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
@@ -125,6 +135,21 @@ jobs:
           Copy-Item LICENSE, README.md $stage
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           & "./$stage/openbutler.exe" --version
+
+      - name: assemble (macos)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          stage="openbutler-${version}-${{ matrix.asset }}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/openbutler" "$stage/openbutler"
+          cp LICENSE README.md "$stage/"
+          tar -czf "${stage}.tar.gz" "$stage"
+          if [ "${{ matrix.asset }}" = "darwin-arm64" ]; then
+            "./$stage/openbutler" --version
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
