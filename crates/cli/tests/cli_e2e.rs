@@ -29,7 +29,7 @@ fn sweep_stale_scratch() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        let Ok(entries) = std::fs::read_dir(scratch_base()) else {
             return;
         };
         let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
@@ -49,11 +49,30 @@ fn sweep_stale_scratch() {
     });
 }
 
+/// Where scratch trees live. Windows named pipes have no path limit and
+/// keep the per-user temp. On unix every side derives `<dir>/daemon.sock`
+/// from this directory, and macOS CI rejected that bind with "path must
+/// be shorter than SUN_LEN": its per-user temp tree already spends most
+/// of the sun_path budget before the leaf, and Linux's runner temp sits
+/// within bytes of its own 108. /tmp is short on every Tier-1 host
+/// (macOS canonicalizes it to /private/tmp) and is swept below like the
+/// rest.
+fn scratch_base() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::temp_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/tmp")
+    }
+}
+
 fn unique_dir(tag: &str) -> PathBuf {
     sweep_stale_scratch();
     use std::sync::atomic::AtomicUsize;
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = scratch_base().join(format!(
         "ob-cli-e2e-{tag}-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -1138,7 +1157,8 @@ async fn daemon_start_reports_the_running_host_without_spawning() {
 
 /// A real executable that fails on an unexpected argument: the start and
 /// run paths only need a program that exits with a code, not a Windows
-/// tool specifically.
+/// tool specifically. `false` sits in /bin on Linux and only in /usr/bin
+/// on macOS, so the one that exists is detected, not guessed.
 fn failing_exe() -> PathBuf {
     #[cfg(windows)]
     {
@@ -1148,7 +1168,11 @@ fn failing_exe() -> PathBuf {
     }
     #[cfg(not(windows))]
     {
-        PathBuf::from("/bin/false")
+        ["/bin/false", "/usr/bin/false"]
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.exists())
+            .expect("`false` exists on every supported Unix")
     }
 }
 
