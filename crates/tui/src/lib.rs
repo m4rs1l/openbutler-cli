@@ -2708,9 +2708,10 @@ mod tests {
         let _board = Board::build(&app);
         let text = screen(&app);
         let rows: Vec<&str> = text.lines().collect();
+        let greeting = format!("OpenButler {}", env!("CARGO_PKG_VERSION"));
         let index = rows
             .iter()
-            .position(|row| row.contains("OpenButler 0.0.9"))
+            .position(|row| row.contains(greeting.as_str()))
             .expect("the greeting is on screen");
         assert!(
             index <= 3,
@@ -2762,8 +2763,9 @@ mod tests {
     fn the_first_turn_takes_the_greeting_away() {
         let app = TestApp::new(60, 16);
         let mut board = Board::build(&app);
+        let greeting = format!("OpenButler {}", env!("CARGO_PKG_VERSION"));
         assert!(
-            screen(&app).contains("OpenButler 0.0.9"),
+            screen(&app).contains(greeting.as_str()),
             "the greeting is there at the start: {}",
             screen(&app)
         );

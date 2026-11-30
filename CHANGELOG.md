@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-01
+
 ### Changed
 
 - The bare command is the interactive surface. `openbutler` on a terminal
@@ -17,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs). On a pipe it still prints usage and exits 2, so a script or a CI
   job never ends up inside a terminal.
 - The `tui` subcommand is gone: there is one surface, not two.
+- `openbutler daemon install` and `daemon uninstall` ask the host to write
+  the login entry; the client never writes the registry or systemd itself.
+- CI lints, tests and verifies on macOS, and the release lane ships darwin
+  archives.
+- `openbutler uninstall` also strips the fish profile line the installer
+  added.
 
 ### Added
 
@@ -25,6 +33,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `(state, width)`, so the shape is pinned by tests and a preview test
   instead of by running the binary, and changing the look changes one
   file.
+- `openbutler log`: the log system's query surface. The bare command shows
+  the newest 20 records; `--event`, `--session`, `--level`, `--code`,
+  `--category`, `--since` and `--until` filter; `--follow` polls the host
+  every 500 ms; `--set-level` moves the runtime threshold through the host.
+- `openbutler audit`: the audit chain's read surface. The bare command
+  shows the newest 20 records, `--actor`, `--action`, `--since`, `--until`
+  and `--result` filter, and the output is the host's own JSONL. The
+  command never writes.
+- `openbutler backup`: asks the host for a data-directory snapshot of its
+  own (`--json` for the raw answer).
+
+### Removed
+
+- The legacy `logs` command. `openbutler log` owns the whole log surface
+  (`--follow` covers the tail), and a test pins that `logs` no longer
+  parses.
+
+### Fixed
+
+- `uuid` is declared where the remote client uses it, so Linux builds
+  resolve it.
+- Every end-to-end endpoint derives from one canonical data directory,
+  unix scratch paths stay inside `sun_path`, and the failing-start fixture
+  no longer assumes `/bin/false` exists (the macOS CI failures).
+- Data directory and credential handling stabilize before a session opens.\n- The greeting tests derive the version from the crate instead of pinning\n  a literal, so a version bump no longer breaks them.",
 
 ## [0.0.9] - 2026-11-28
 
@@ -400,3 +433,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame it decoded.
 
 [Unreleased]: https://github.com/m4rs1l/openbutler-cli/commits/main
+[0.0.10]: https://github.com/m4rs1l/openbutler-cli/releases/tag/v0.0.10
