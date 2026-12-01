@@ -15,6 +15,7 @@ pub mod ledger;
 pub mod log;
 pub mod mcp;
 pub mod models;
+pub mod notifications;
 pub mod permissions;
 pub mod run;
 

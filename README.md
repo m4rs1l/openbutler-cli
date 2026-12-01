@@ -85,6 +85,9 @@ openbutler connect --forget                   # back to the local host
 | `uninstall [--purge] [--dry-run] [--force]` | Remove the program; the data stays unless `--purge` |
 | `approve [<n>]` | List auto-review denials or retry one exactly once |
 | `usage` | Recorded token use and cost |
+| `log [--follow] [--level …] [--event …]` | The host's structured log: newest 20, filters, live view |
+| `audit [--actor …] [--action …]` | The append-only audit chain, read-only |
+| `notifications [read <id>\|--all]` | The inbox: host-composed lines with the unread count, or mark read |
 | `events`, `actions` | The durable ledgers, with `retry` and `prune` |
 | `config` | Providers, default model, readiness |
 | `setup` | First-run wizard (interactive) |

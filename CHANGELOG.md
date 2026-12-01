@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `openbutler notifications`: the inbox's read surface. A bare command
+  prints the host's unread count followed by its composed lines (newest
+  20; `--unread`, `--limit`, `--kind`, `--json`), and
+  `notifications read <id> | --all` marks through
+  `notifications.mark-read`. The client asks and prints; the host
+  stores, filters, counts and composes. The wire field is
+  `notificationId` - the envelope flattens payload keys, and `id`,
+  `action` and `version` belong to it.
+
 ### Changed
 
 - `openbutler backup` follows the client's backend discovery: with a

@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
-    ActionsCommand, CliError, Command, DaemonCommand, EventsCommand, SessionsCommand, execute,
+    ActionsCommand, CliError, Command, DaemonCommand, EventsCommand, NotificationsCommand,
+    SessionsCommand, execute,
 };
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
@@ -3121,6 +3122,117 @@ async fn backup_targets_the_stored_backend() {
     assert!(
         text.contains("127.0.0.1"),
         "the refusal names the dialled endpoint: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The fixture answer `notifications.list` / `notifications.mark-read`
+/// returns plus a record of the request payloads it saw.
+fn notifications_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen_in = std::sync::Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        seen_in
+            .lock()
+            .unwrap()
+            .push(json!({ "action": request.action, "payload": request.payload }));
+        match request.action.as_str() {
+            "notifications.list" => success(
+                request,
+                json!({
+                    "notifications": [
+                        {
+                            "id": "notif-aaaaaaaa",
+                            "kind": "update.available",
+                            "level": "info",
+                            "title": "A new release exists",
+                            "body": "v0.0.12 is out.",
+                            "source": "daemon",
+                            "createdAt": "2026-12-01T16:00:00.000Z",
+                            "read": false
+                        }
+                    ],
+                    "unread": 3,
+                    "lines": [
+                        { "tone": "info", "text": "○ A new release exists  notif-aaaaaaaa" },
+                        { "tone": "plain", "text": "● Older notice  notif-bbbbbbbb" }
+                    ]
+                }),
+            ),
+            "notifications.mark-read" => success(request, json!({ "marked": 1 })),
+            other => panic!("unexpected action {other}"),
+        }
+    });
+    (responder, seen)
+}
+
+#[tokio::test]
+async fn notifications_prints_the_hosts_lines_and_sends_the_filters() {
+    let dir = unique_dir("notifications-list");
+    let (responder, seen) = notifications_responder();
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Notifications {
+            action: None,
+            unread: true,
+            limit: 5,
+            kind: Some("update.available".to_owned()),
+            json: false,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    // The host's count first, then its composed lines, verbatim.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "3 unread", "{text}");
+    assert_eq!(lines[1], "○ A new release exists  notif-aaaaaaaa", "{text}");
+    assert_eq!(lines[2], "● Older notice  notif-bbbbbbbb", "{text}");
+
+    // The filters travelled: the host decided, the client only asked.
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["action"], "notifications.list");
+    assert_eq!(requests[0]["payload"]["limit"], json!(5));
+    assert_eq!(requests[0]["payload"]["unreadOnly"], json!(true));
+    assert_eq!(requests[0]["payload"]["kind"], json!("update.available"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn notifications_read_marks_and_prints_the_hosts_answer() {
+    let dir = unique_dir("notifications-read");
+    let (responder, seen) = notifications_responder();
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Notifications {
+            action: Some(NotificationsCommand::Read {
+                id: Some("notif-aaaaaaaa".to_owned()),
+                all: false,
+            }),
+            unread: false,
+            limit: 20,
+            kind: None,
+            json: false,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    let answer: Value = serde_json::from_str(&text).expect("the mark-read answer is JSON");
+    assert_eq!(answer["marked"], 1);
+
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests[0]["action"], "notifications.mark-read");
+    assert_eq!(
+        requests[0]["payload"]["notificationId"],
+        json!("notif-aaaaaaaa")
     );
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -229,6 +229,24 @@ pub enum Command {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
         limit: u32,
     },
+    /// The notification inbox: list what the host has, or mark it read.
+    Notifications {
+        /// Mark instead of listing: one id, or --all for the whole inbox.
+        #[command(subcommand)]
+        action: Option<NotificationsCommand>,
+        /// Only unread notifications.
+        #[arg(long)]
+        unread: bool,
+        /// How many rows to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        /// Only this kind, e.g. update.available.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the whole answer as JSON instead of the composed lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show recorded token use and cost.
     Usage {
         /// Window length in days.
@@ -316,6 +334,18 @@ pub enum Command {
 /// `openbutler daemon` subcommands; bare `daemon` means `status`, the
 /// source's default.
 /// `openbutler keys` subcommands; bare `keys` means `list`.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum NotificationsCommand {
+    /// Mark notifications read: one id, or --all for the whole inbox.
+    Read {
+        /// The notification id (notif-…); omit with --all.
+        id: Option<String>,
+        /// Mark every notification in the inbox.
+        #[arg(long)]
+        all: bool,
+    },
+}
+
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum KeysCommand {
     /// Add keys for a provider (masked prompts; needs a terminal).
@@ -471,6 +501,30 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     since,
                     until,
                     limit,
+                },
+            )
+            .await
+        }
+        Command::Notifications {
+            action,
+            unread,
+            limit,
+            kind,
+            json,
+        } => {
+            let action = action.map(|action| match action {
+                NotificationsCommand::Read { id, all } => {
+                    commands::notifications::Action::Read { id, all }
+                }
+            });
+            commands::notifications::run(
+                data_dir,
+                commands::notifications::Args {
+                    action,
+                    unread,
+                    limit,
+                    kind,
+                    json,
                 },
             )
             .await
@@ -735,7 +789,7 @@ fn run_surface() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod install_tests {
-    use super::{AdminCommand, Cli, Command, DaemonCommand};
+    use super::{AdminCommand, Cli, Command, DaemonCommand, NotificationsCommand};
     use clap::Parser;
 
     /// The workspace forbids expect, tests included: a failed parse panics
@@ -904,6 +958,63 @@ mod install_tests {
                 assert_eq!(result, "denied");
             }
             _ => panic!("every audit filter must parse"),
+        }
+    }
+
+    #[test]
+    fn notifications_defaults_to_twenty_and_carries_its_filters() {
+        match parse(&["openbutler", "notifications"]).command {
+            Some(Command::Notifications {
+                action: None,
+                unread: false,
+                limit: 20,
+                kind: None,
+                json: false,
+            }) => {}
+            _ => panic!("a bare notifications asks for the newest 20"),
+        }
+        match parse(&[
+            "openbutler",
+            "notifications",
+            "--unread",
+            "--kind",
+            "update.available",
+            "--limit",
+            "5",
+            "--json",
+        ])
+        .command
+        {
+            Some(Command::Notifications {
+                action: None,
+                unread: true,
+                limit: 5,
+                json: true,
+                ..
+            }) => {}
+            _ => panic!("every list filter must parse"),
+        }
+        match parse(&["openbutler", "notifications", "read", "notif-aaaaaaaa"]).command {
+            Some(Command::Notifications {
+                action:
+                    Some(NotificationsCommand::Read {
+                        id: Some(id),
+                        all: false,
+                    }),
+                ..
+            }) => assert_eq!(id, "notif-aaaaaaaa"),
+            _ => panic!("read with an id must parse"),
+        }
+        match parse(&["openbutler", "notifications", "read", "--all"]).command {
+            Some(Command::Notifications {
+                action:
+                    Some(NotificationsCommand::Read {
+                        id: None,
+                        all: true,
+                    }),
+                ..
+            }) => {}
+            _ => panic!("read --all must parse"),
         }
     }
 
