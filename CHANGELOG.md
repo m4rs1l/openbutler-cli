@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `openbutler backup` follows the client's backend discovery: with a
+  stored backend it asks that backend (the data lives with the daemon
+  wherever the daemon is) and surfaces the dial's own failure; only with
+  no stored backend does it target this machine's daemon, starting a
+  quiet one first. The local-only framing is gone - `admin.backup` is a
+  remote action in the protocol (f5ccb79).
+
 ## [0.0.10] - 2026-12-01
 
 ### Changed

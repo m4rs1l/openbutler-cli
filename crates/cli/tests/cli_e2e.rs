@@ -3091,6 +3091,41 @@ async fn backup_json_carries_the_report() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// With a stored backend the snapshot belongs to that backend: the client
+/// dials it and surfaces the dial's own failure - never a local spawn.
+#[tokio::test]
+async fn backup_targets_the_stored_backend() {
+    let dir = unique_dir("backup-remote");
+    let target = openbutler_protocol::BackendTarget::new(
+        "127.0.0.1",
+        1,
+        "owner",
+        "cli-test",
+        "2026-12-01T00:00:00Z",
+    );
+    let session = openbutler_cli::client::remote::StoredSession {
+        session_id: "ses-TEST".to_owned(),
+        token: "obt_test".to_owned(),
+        expires_at: "2099-01-01T00:00:00Z".to_owned(),
+    };
+    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+
+    let error = execute(Command::Backup { json: false }, &dir)
+        .await
+        .expect_err("nothing listens on 127.0.0.1:1");
+    let text = error.to_string();
+    assert!(
+        !text.contains("daemon executable"),
+        "the stored backend is the target, not a local spawn: {text}"
+    );
+    assert!(
+        text.contains("127.0.0.1"),
+        "the refusal names the dialled endpoint: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The fixture answer `logs.query` returns plus a record of the request
 /// payloads it saw, so a test can pin what the client put on the wire.
 fn log_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {

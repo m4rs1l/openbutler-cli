@@ -1,12 +1,12 @@
-//! `openbutler backup`: ask the host to snapshot its own data directory.
+//! `openbutler backup`: ask the backend to snapshot its own data directory.
 //!
-//! The host writes the files and composes the screen — this client only
-//! asks over the local pipe and prints what came back. The target is this
-//! machine's own host, so the call always dials the local endpoint: a
-//! stored remote backend must not snapshot someone else's directory
-//! (`admin create`'s rule, the same boundary), and a quiet local pipe
-//! starts the host first — the process the snapshot is about should be
-//! running anyway.
+//! Wherever the backend is, its data is with it, so this command follows
+//! the client's normal discovery: with a stored remote backend it asks that
+//! backend and a dial failure surfaces as itself (never a silent switch to
+//! another machine); with no stored backend this machine's own daemon is
+//! the target - a quiet local pipe starts it first, because the process
+//! the snapshot is about should be running anyway. The host writes the
+//! files and composes the screen; this client only prints the answer.
 
 use std::path::Path;
 
@@ -17,11 +17,18 @@ use crate::{CliError, ui};
 /// Runs one snapshot and renders the host's own screen; `--json` carries
 /// the raw report (`path`, `entries`, `bytes`, `database`) instead.
 pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
-    let mut client = match crate::client::Client::connect_local(data_dir).await {
-        Ok(client) => client,
-        Err(_) => {
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            crate::client::Client::connect_local(data_dir).await?
+    let has_remote = crate::remote::load(data_dir)
+        .map_err(CliError::Backend)?
+        .is_some();
+    let mut client = if has_remote {
+        crate::client::Client::connect(data_dir).await?
+    } else {
+        match crate::client::Client::connect_local(data_dir).await {
+            Ok(client) => client,
+            Err(_) => {
+                crate::commands::daemon::start(data_dir, None, false).await?;
+                crate::client::Client::connect_local(data_dir).await?
+            }
         }
     };
     let request = DaemonRequest::new("admin-backup", "admin.backup");
