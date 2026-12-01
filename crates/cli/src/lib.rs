@@ -247,6 +247,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Manage the host's user accounts: list, add, remove, disable, enable.
+    User {
+        /// The account operation to run.
+        #[command(subcommand)]
+        action: UserCommand,
+    },
     /// Show recorded token use and cost.
     Usage {
         /// Window length in days.
@@ -343,6 +349,38 @@ pub enum NotificationsCommand {
         /// Mark every notification in the inbox.
         #[arg(long)]
         all: bool,
+    },
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum UserCommand {
+    /// List the accounts (no verifiers leave the host).
+    List,
+    /// Add an account under a role; the password is prompted, never an argument.
+    Add {
+        /// The username to create.
+        username: String,
+        /// The role to grant.
+        #[arg(long, default_value = "member")]
+        role: String,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Remove an account and its device sessions.
+    Remove {
+        /// The username to remove.
+        username: String,
+    },
+    /// Sign an account off; its sessions are revoked.
+    Disable {
+        /// The username to disable.
+        username: String,
+    },
+    /// Sign a disabled account back in.
+    Enable {
+        /// The username to enable.
+        username: String,
     },
 }
 
@@ -525,6 +563,36 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     limit,
                     kind,
                     json,
+                },
+            )
+            .await
+        }
+        Command::User { action } => {
+            let (action, password_stdin) = match action {
+                UserCommand::List => (commands::user::Action::List, false),
+                UserCommand::Add {
+                    username,
+                    role,
+                    password_stdin,
+                } => (
+                    commands::user::Action::Add { username, role },
+                    password_stdin,
+                ),
+                UserCommand::Remove { username } => {
+                    (commands::user::Action::Remove { username }, false)
+                }
+                UserCommand::Disable { username } => {
+                    (commands::user::Action::Disable { username }, false)
+                }
+                UserCommand::Enable { username } => {
+                    (commands::user::Action::Enable { username }, false)
+                }
+            };
+            commands::user::run(
+                data_dir,
+                commands::user::Args {
+                    action,
+                    password_stdin,
                 },
             )
             .await
@@ -789,7 +857,7 @@ fn run_surface() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod install_tests {
-    use super::{AdminCommand, Cli, Command, DaemonCommand, NotificationsCommand};
+    use super::{AdminCommand, Cli, Command, DaemonCommand, NotificationsCommand, UserCommand};
     use clap::Parser;
 
     /// The workspace forbids expect, tests included: a failed parse panics
@@ -1015,6 +1083,66 @@ mod install_tests {
                 ..
             }) => {}
             _ => panic!("read --all must parse"),
+        }
+    }
+
+    #[test]
+    fn user_subcommands_parse_with_role_defaults_and_password_pipe() {
+        match parse(&["openbutler", "user", "list"]).command {
+            Some(Command::User {
+                action: UserCommand::List,
+            }) => {}
+            _ => panic!("user list must parse"),
+        }
+        match parse(&[
+            "openbutler",
+            "user",
+            "add",
+            "alice",
+            "--role",
+            "admin",
+            "--password-stdin",
+        ])
+        .command
+        {
+            Some(Command::User {
+                action:
+                    UserCommand::Add {
+                        username,
+                        role,
+                        password_stdin,
+                    },
+            }) => {
+                assert_eq!(username, "alice");
+                assert_eq!(role, "admin");
+                assert!(password_stdin);
+            }
+            _ => panic!("user add with a role and the piped password must parse"),
+        }
+        match parse(&["openbutler", "user", "add", "bob"]).command {
+            Some(Command::User {
+                action:
+                    UserCommand::Add {
+                        role,
+                        password_stdin,
+                        ..
+                    },
+            }) => {
+                assert_eq!(role, "member", "the role defaults to member");
+                assert!(!password_stdin, "the terminal prompts by default");
+            }
+            _ => panic!("the role must default to member"),
+        }
+        for sub in ["remove", "disable", "enable"] {
+            match parse(&["openbutler", "user", sub, "alice"]).command {
+                Some(Command::User {
+                    action:
+                        UserCommand::Remove { username }
+                        | UserCommand::Disable { username }
+                        | UserCommand::Enable { username },
+                }) => assert_eq!(username, "alice", "user {sub} carries its username"),
+                _ => panic!("user {sub} must parse"),
+            }
         }
     }
 

@@ -24,6 +24,7 @@ pub mod setup;
 pub mod skills;
 pub mod status;
 pub mod usage;
+pub mod user;
 
 use std::path::Path;
 

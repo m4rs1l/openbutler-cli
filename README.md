@@ -92,6 +92,7 @@ openbutler connect --forget                   # back to the local host
 | `config` | Providers, default model, readiness |
 | `setup` | First-run wizard (interactive) |
 | `admin create <username> [--password-stdin]` | The account that signs devices in |
+| `user list \| add <name> [--role …] \| remove <name> \| disable <name> \| enable <name>` | The host's account directory and its lifecycle (admin surface) |
 | `connect <host:port> <username>` | Sign this client in to a host, `--forget` to drop it |
 | `--list-models [--filter <term>] [--limit <n>] [--provider <id>]` | Models a tool-using turn can run on |
 | `skills` | The global Agent Skills table |

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `openbutler user …`: the account surface over the wire — `list` (the
+  host's directory as JSON, no verifier ever in the answer), `add` (role
+  defaults to `member`; the password is prompted twice or piped through
+  `--password-stdin`, never passed as an argument), `remove`, `disable`,
+  `enable`, each printing the sentence the host composed. The protocol
+  pin moves to `d87baff` (capability keys, user actions, the audit user
+  field and the notification surface).
+
 ## [0.0.11] - 2026-12-01
 
 ### Added

@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
     ActionsCommand, CliError, Command, DaemonCommand, EventsCommand, NotificationsCommand,
-    SessionsCommand, execute,
+    SessionsCommand, UserCommand, execute,
 };
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
@@ -3545,6 +3545,114 @@ async fn audit_refusals_surface_as_the_hosts_sentence() {
             .contains("whole number between 1 and 1000"),
         "{error}"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The fixture answers `user.list` / `user.add` / `user.remove` return plus
+/// a record of the request payloads it saw.
+fn user_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen_in = std::sync::Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        seen_in
+            .lock()
+            .unwrap()
+            .push(json!({ "action": request.action, "payload": request.payload }));
+        match request.action.as_str() {
+            "user.list" => success(
+                request,
+                json!({
+                    "users": [
+                        {
+                            "id": "usr-OWNER00001",
+                            "username": "owner",
+                            "role": "admin",
+                            "enabled": true,
+                            "createdAt": "2026-12-01T10:00:00.000Z"
+                        },
+                        {
+                            "id": "usr-MEMBER0001",
+                            "username": "guest",
+                            "role": "member",
+                            "enabled": false,
+                            "createdAt": "2026-12-02T00:00:00.000Z"
+                        }
+                    ]
+                }),
+            ),
+            "user.remove" => success(
+                request,
+                json!({
+                    "username": "alice",
+                    "lines": [
+                        {
+                            "tone": "success",
+                            "text": "Account alice removed with its sessions."
+                        }
+                    ]
+                }),
+            ),
+            other => panic!("unexpected action {other}"),
+        }
+    });
+    (responder, seen)
+}
+
+#[tokio::test]
+async fn user_list_prints_the_hosts_directory_verbatim() {
+    let dir = unique_dir("user-list");
+    let (responder, seen) = user_responder();
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::User {
+            action: UserCommand::List,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    // The host's directory, as JSON: the client lays nothing out.
+    let answer: Value = serde_json::from_str(&text).expect("the directory answer is JSON");
+    let users = answer["users"].as_array().expect("rows");
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0]["username"], "owner");
+    assert_eq!(users[1]["enabled"], false);
+    assert!(
+        users[0].get("passwordHash").is_none() && users[0].get("password_hash").is_none(),
+        "no verifier field ever leaves the host: {answer}"
+    );
+
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests[0]["action"], "user.list");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn user_remove_prints_the_hosts_sentence_and_sends_the_username() {
+    let dir = unique_dir("user-remove");
+    let (responder, seen) = user_responder();
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::User {
+            action: UserCommand::Remove {
+                username: "alice".to_owned(),
+            },
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text.trim_end(), "Account alice removed with its sessions.");
+
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests[0]["action"], "user.remove");
+    assert_eq!(requests[0]["payload"]["username"], json!("alice"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
