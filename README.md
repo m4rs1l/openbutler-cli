@@ -44,7 +44,7 @@ looks for it.
 
 ```sh
 cargo build --release
-./target/release/openbutler --version      # openbutler 0.0.10 (cli)
+./target/release/openbutler --version      # openbutler 0.0.11 (cli)
 ```
 
 `openbutlerd` is built from the daemon repository; put the two binaries in the
@@ -123,7 +123,7 @@ Two rules decide where a command goes:
 
 ## Status
 
-Pre-release, version 0.0.10: the wire is protocol version 2 and consumers pin a
+Pre-release, version 0.0.11: the wire is protocol version 2 and consumers pin a
 git revision. The surface grows one slice at a time; every command above is
 pinned by end-to-end tests against a contract-shaped fake host.
 
