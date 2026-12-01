@@ -11,16 +11,21 @@ on:
 # surface is compiled *in* rather than skipped, because it is the crate the
 # product opens - a CI that does not build it tests everything except the thing
 # a reader sees.
+#
+# The fast lane: ubuntu and windows, one job per OS (fmt -> clippy -> test in
+# one place so the workspace compiles once), with the cargo build cache carried
+# across runs. macOS has its own workflow (ci-macos.yml): its arm64 runners
+# queue on GitHub's free tier, so a slow runner must not drag this run's wall.
 
 jobs:
-  lint:
-    name: format and clippy (${{ matrix.os }})
+  check:
+    name: check (${{ matrix.os }})
     strategy:
       fail-fast: false
       # Windows runs clippy too: cfg(windows) branches never compile on the
-      # Ubuntu job, and macOS runs it for the darwin halves of the ring.
+      # Ubuntu job.
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,28 +38,9 @@ jobs:
       - name: native library
         if: runner.os != 'Windows'
         run: sh scripts/fetch-opentui.sh
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-  test:
-    name: test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      # macOS is Tier 1: the client ring's unix socket paths and the e2e
-      # canonicalization (macOS /tmp is a symlink) only prove themselves here.
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup show
-      - name: native library (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/fetch-opentui.ps1
-      - name: native library
-        if: runner.os != 'Windows'
-        run: sh scripts/fetch-opentui.sh
       - run: cargo test --workspace --all-features
 
   build:
@@ -64,6 +50,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - run: sh scripts/fetch-opentui.sh
+      - uses: Swatinem/rust-cache@v2
       # `--all-features` links the surface, which is the only way to prove the
       # release profile links the native library at all.
       - run: cargo build --release --workspace --all-features

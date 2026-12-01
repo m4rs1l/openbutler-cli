@@ -1,0 +1,27 @@
+name: macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# macOS is Tier 1 and gates every push, but in its own workflow: its arm64
+# runners queue on GitHub's free tier (one queued job held a run for 16
+# minutes), and the main ci run must answer in minutes whether or not a macOS
+# slot is free. The client ring's unix socket paths and the e2e
+# canonicalization (macOS /tmp is a symlink) only prove themselves here.
+
+jobs:
+  check:
+    name: check (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the exact toolchain pinned by rust-toolchain.toml.
+      - run: rustup show
+      - run: sh scripts/fetch-opentui.sh
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features

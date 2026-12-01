@@ -33,6 +33,7 @@ jobs:
       - name: native library
         if: runner.os != 'Windows'
         run: sh scripts/fetch-opentui.sh
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
@@ -75,6 +76,7 @@ jobs:
       # Installs the exact toolchain pinned by rust-toolchain.toml.
       - run: rustup show
       - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
 
       # The native library follows the *target*, not the runner: the arm64
       # archive is linked from an x86_64 host.
