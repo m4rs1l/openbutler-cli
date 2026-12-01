@@ -1,0 +1,106 @@
+name: darwin
+
+# Tier-2 macOS assets: the two darwin archives, built on demand instead of
+# on every tag. The release workflow publishes linux and windows without
+# waiting for macOS capacity; this workflow appends the darwin archives to
+# an existing release whenever a runner is free. Dispatch it at big-update
+# cadence ("macOS stable only with the large releases").
+#
+# The tag must exist as a published release: the archives land on it, and
+# the existing SHA256SUMS grows their lines.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to append the darwin archives to (e.g. v0.0.11)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    name: build (${{ matrix.asset }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: darwin-arm64
+            target: aarch64-apple-darwin
+            native_os: darwin
+            native_arch: arm64
+          - asset: darwin-amd64
+            target: x86_64-apple-darwin
+            native_os: darwin
+            native_arch: x64
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - run: rustup show
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      # The native library follows the *target*, not the runner: the arm64
+      # archive is linked from an x86_64 host.
+      - name: native library
+        run: sh scripts/fetch-opentui.sh ${{ matrix.native_os }} ${{ matrix.native_arch }}
+
+      - name: the tag carries the crate version
+        shell: bash
+        run: |
+          tag="${TAG#v}"
+          crate="$(grep -A3 '^\[workspace.package\]' Cargo.toml | grep -m1 '^version = ' | cut -d'"' -f2)"
+          if [ "$tag" != "$crate" ]; then
+            echo "tag $TAG does not match the workspace version $crate" >&2
+            exit 1
+          fi
+
+      - run: cargo build --release --target ${{ matrix.target }}
+
+      - name: assemble (macos)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          stage="openbutler-${version}-${{ matrix.asset }}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/openbutler" "$stage/openbutler"
+          cp LICENSE README.md "$stage/"
+          tar -czf "${stage}.tar.gz" "$stage"
+          if [ "${{ matrix.asset }}" = "darwin-arm64" ]; then
+            "./$stage/openbutler" --version
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: openbutler-*.tar.gz
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: append the darwin archives to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null \
+            || { echo "no published release for $TAG - cut the release first" >&2; exit 1; }
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS -O SHA256SUMS
+          (cd dist && sha256sum openbutler-*.tar.gz) >> SHA256SUMS
+          gh release upload "$TAG" dist/openbutler-*.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "darwin archives appended to $TAG"

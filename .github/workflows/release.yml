@@ -1,9 +1,11 @@
 name: release
 
-# One tag, one release: the three platform archives this repository owns. The
-# tag must carry the crate's version, and the built binary must answer
-# `openbutler --version` with the component label — a release that cannot say
-# what it is does not ship.
+# One tag, one release: the Tier-1 archives this repository owns — linux
+# amd64/arm64 and windows. The tag must carry the crate's version, and the
+# built binary must answer `openbutler --version` with the component label —
+# a release that cannot say what it is does not ship. The darwin archives are
+# Tier 2: the darwin workflow builds them on demand and appends them, so
+# macOS capacity never holds a release hostage.
 
 on:
   push:
@@ -15,13 +17,14 @@ permissions:
 jobs:
   # A tag is a promise that the tree passes its own gates. The release refuses
   # to publish while fmt, clippy or the suite is red — a defect that ships once
-  # must not need a second release to leave.
+  # must not need a second release to leave. Tier 1 only: macOS runs in the
+  # push lane and in the darwin workflow, never as a publish gate.
   verify:
     name: verify (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -59,16 +62,6 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             native_os: windows
-            native_arch: x64
-          - asset: darwin-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            native_os: darwin
-            native_arch: arm64
-          - asset: darwin-amd64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            native_os: darwin
             native_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
