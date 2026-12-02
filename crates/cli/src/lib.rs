@@ -282,7 +282,11 @@ pub enum Command {
     /// First-run setup wizard (interactive).
     Setup,
     /// The manager screen: providers, default model, readiness.
-    Config,
+    Config {
+        /// `config update on|off` flips the patch retrieval switch.
+        #[command(subcommand)]
+        command: Option<ConfigCommand>,
+    },
     /// Version, shell, runtime and the configuration paths.
     About,
 
@@ -339,6 +343,23 @@ pub enum Command {
         #[command(subcommand)]
         command: AdminCommand,
     },
+}
+
+/// `openbutler config` subcommands; bare `config` prints the report.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ConfigCommand {
+    /// Flip the patch-update retrieval switch (on by default).
+    Update {
+        /// on = retrieve patch releases, off = never check.
+        state: OnOff,
+    },
+}
+
+/// The two states of a switch on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
 }
 
 /// `openbutler daemon` subcommands; bare `daemon` means `status`, the
@@ -617,7 +638,12 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         Command::Setup => commands::setup::run(data_dir).await.map(|()| String::new()),
 
         Command::Mcp { action } => commands::mcp::run(data_dir, action).await,
-        Command::Config => commands::config::run(data_dir).await,
+        Command::Config { command } => match command {
+            Some(ConfigCommand::Update { state }) => {
+                commands::config::set_update(data_dir, matches!(state, OnOff::On)).await
+            }
+            None => commands::config::run(data_dir).await,
+        },
         Command::About => commands::about::run(data_dir).await,
         Command::Backup { json } => commands::backup::run(data_dir, json).await,
 
@@ -1251,5 +1277,30 @@ mod uninstall_command_tests {
             }) => {}
             _ => panic!("expected bare uninstall"),
         }
+    }
+
+    #[test]
+    fn config_update_parses_both_switches() {
+        use super::{ConfigCommand, OnOff};
+
+        assert!(matches!(
+            parse(&["openbutler", "config", "update", "on"]).command,
+            Some(Command::Config {
+                command: Some(ConfigCommand::Update { state: OnOff::On })
+            })
+        ));
+        assert!(matches!(
+            parse(&["openbutler", "config", "update", "off"]).command,
+            Some(Command::Config {
+                command: Some(ConfigCommand::Update { state: OnOff::Off })
+            })
+        ));
+        // Bare `config` still prints the report.
+        assert!(matches!(
+            parse(&["openbutler", "config"]).command,
+            Some(Command::Config { command: None })
+        ));
+        // An unknown word is clap's own usage error, not a switch.
+        assert!(Cli::try_parse_from(["openbutler", "config", "update", "maybe"]).is_err());
     }
 }

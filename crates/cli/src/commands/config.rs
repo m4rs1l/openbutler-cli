@@ -38,3 +38,20 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
         })?;
     Ok(crate::ui::screen(&report.lines))
 }
+
+/// `openbutler config update on|off` - the patch retrieval switch over
+/// the wire. The host saves it and reloads its live copy; this prints
+/// the state the host confirmed.
+pub async fn set_update(data_dir: &Path, enabled: bool) -> Result<String, CliError> {
+    let answer = super::ask_with(
+        data_dir,
+        "settings.set-update",
+        ("enabled", serde_json::json!(enabled)),
+    )
+    .await?;
+    let stored = answer["enabled"].as_bool().unwrap_or(enabled);
+    Ok(format!(
+        "Update retrieval is {}.",
+        if stored { "on" } else { "off" }
+    ))
+}

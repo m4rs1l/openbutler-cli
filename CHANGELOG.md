@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prepared - stop the host, keep the previous binary as `.old`, put the
   staged one in place, start again - and a failure at any point puts
   `.old` back. With nothing staged it says so and changes nothing.
+- `openbutler config update on|off`: the patch retrieval switch over the
+  wire (`settings.set-update`) - the host saves it and reloads its live
+  copy, the next background check honours it, and the sentence reports
+  the state the host confirmed.
 
 ## [0.0.11] - 2026-12-01
 

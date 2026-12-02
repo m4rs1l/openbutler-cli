@@ -1453,7 +1453,9 @@ async fn config_prints_the_hosts_screen() {
     });
     let _server = serve(&dir, responder);
 
-    let text = execute(Command::Config, &dir).await.unwrap();
+    let text = execute(Command::Config { command: None }, &dir)
+        .await
+        .unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "");
     assert!(lines[1].starts_with("\u{2500}\u{2500} MCP servers "));
@@ -1473,7 +1475,9 @@ async fn config_surfaces_the_daemons_refusal_sentence() {
     });
     let _server = serve(&dir, responder);
 
-    let error = execute(Command::Config, &dir).await.unwrap_err();
+    let error = execute(Command::Config { command: None }, &dir)
+        .await
+        .unwrap_err();
     assert!(matches!(error, CliError::Answer(_)));
     assert_eq!(error.to_string(), "settings are not loaded");
 }
