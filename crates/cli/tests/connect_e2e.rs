@@ -179,6 +179,7 @@ async fn connect_stores_the_target_and_the_session_and_prints_the_host_screen() 
         Some(addr.to_string()),
         Some("owner".to_owned()),
         false,
+        false,
         &mut prompt,
     )
     .await
@@ -300,7 +301,7 @@ async fn forget_removes_both_files() {
     store(&dir, addr);
 
     let mut prompt = Script::headless();
-    let text = connect::run(&dir, None, None, true, &mut prompt)
+    let text = connect::run(&dir, None, None, true, false, &mut prompt)
         .await
         .expect("forget succeeds");
 
@@ -352,6 +353,7 @@ async fn connect_without_a_terminal_is_refused_before_dialing() {
         Some("127.0.0.1:1".to_owned()),
         Some("owner".to_owned()),
         false,
+        false,
         &mut prompt,
     )
     .await
@@ -361,6 +363,33 @@ async fn connect_without_a_terminal_is_refused_before_dialing() {
         !dir.join(remote::BACKEND_FILE).exists(),
         "a refused connect writes nothing"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_piped_password_skips_the_prompt_and_reads_the_line() {
+    let dir = unique_dir("password-stdin");
+    let (addr, seen) = serve(1).await;
+    // A headless terminal must not be asked: the line comes from the source
+    // and travels verbatim to the host - the same promise `admin create`
+    // and `user add` keep behind --password-stdin.
+    let mut prompt = Script::headless();
+    connect::run_with_source(
+        &dir,
+        Some(addr.to_string()),
+        Some("owner".to_owned()),
+        false,
+        true,
+        &mut &b"piped secret\n"[..],
+        &mut prompt,
+    )
+    .await
+    .expect("the piped password signs in");
+
+    let frames = seen.lock().unwrap().clone();
+    assert_eq!(frames[0]["action"], "login");
+    assert_eq!(frames[0]["password"], "piped secret", "verbatim line");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

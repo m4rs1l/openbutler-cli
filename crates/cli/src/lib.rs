@@ -329,6 +329,9 @@ pub enum Command {
         /// Drop the stored backend instead of signing in.
         #[arg(long)]
         forget: bool,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
     },
     /// The admin account on this machine.
     Admin {
@@ -645,12 +648,14 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             target,
             username,
             forget,
+            password_stdin,
         } => {
             commands::connect::run(
                 data_dir,
                 target,
                 username,
                 forget,
+                password_stdin,
                 &mut commands::connect::TerminalPrompt,
             )
             .await

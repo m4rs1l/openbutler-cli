@@ -19,9 +19,8 @@ use crate::client::{Client, parse_address};
 use crate::remote::{self, StoredSession};
 use crate::{CliError, ui};
 
-/// Refusal when there is no terminal to prompt on.
-pub const TTY_REFUSAL: &str =
-    "connect needs an interactive terminal: the password is prompted, never passed as an argument.";
+/// Refusal when there is no terminal to prompt on and no line was piped.
+pub const TTY_REFUSAL: &str = "connect needs an interactive terminal: the password is prompted, never passed as an argument. Pipe it with --password-stdin instead.";
 
 /// Where the password comes from, and whether a terminal is there at all.
 /// Production passes [`TerminalPrompt`]; tests pass a scripted one, so the
@@ -54,6 +53,33 @@ pub async fn run(
     target: Option<String>,
     username: Option<String>,
     forget: bool,
+    password_stdin: bool,
+    prompt: &mut dyn SecretPrompt,
+) -> Result<String, CliError> {
+    let stdin = std::io::stdin();
+    let mut source = stdin.lock();
+    run_with_source(
+        data_dir,
+        target,
+        username,
+        forget,
+        password_stdin,
+        &mut source,
+        prompt,
+    )
+    .await
+}
+
+/// [`run`] with the piped-password source handed in, so a test drives both
+/// password paths without the process stdin (the product passes the real
+/// stdin; `admin create` follows the same split).
+pub async fn run_with_source(
+    data_dir: &Path,
+    target: Option<String>,
+    username: Option<String>,
+    forget: bool,
+    password_stdin: bool,
+    source: &mut dyn std::io::BufRead,
     prompt: &mut dyn SecretPrompt,
 ) -> Result<String, CliError> {
     if forget {
@@ -78,12 +104,16 @@ pub async fn run(
                 .to_owned(),
         ));
     };
-    if !prompt.is_interactive() {
+    if !prompt.is_interactive() && !password_stdin {
         return Err(CliError::Answer(TTY_REFUSAL.to_owned()));
     }
 
     let (host, port) = parse_address(&target)?;
-    let password = prompt.ask("Password: ")?;
+    let password = if password_stdin {
+        crate::commands::user::read_password_line(source)?
+    } else {
+        prompt.ask("Password: ")?
+    };
     let device = device_label();
     let address = format!("{host}:{port}");
 

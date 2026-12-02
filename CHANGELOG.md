@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pin moves to `d87baff` (capability keys, user actions, the audit user
   field and the notification surface).
 
+## [Unreleased]
+
+### Added
+
+- `openbutler connect … --password-stdin`: the sign-in password read from
+  the first line of stdin instead of the terminal prompt - the same
+  collection `admin create` and `user add` keep, so a scripted client can
+  sign in without a tty. The terminal prompt stays the default and the
+  refusal message now names the piped path.
+
 ## [0.0.11] - 2026-12-01
 
 ### Added
