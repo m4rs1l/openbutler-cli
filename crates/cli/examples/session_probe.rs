@@ -111,13 +111,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let deadline = Instant::now() + Duration::from_secs(90);
+    let started = Instant::now();
     let mut seen = 0usize;
     let mut running = false;
     while Instant::now() < deadline {
         match session.poll() {
             Next::Change(change) => {
                 seen += 1;
-                println!("{seen:>3} {change:?}");
+                println!(
+                    "{:>6.2}s {seen:>3} {change:?}",
+                    started.elapsed().as_secs_f64()
+                );
                 if let openbutler_tui::session::Change::Run(run) = &change {
                     running |= run.busy;
                     // A turn that has started and then gone idle is a finished

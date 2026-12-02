@@ -31,7 +31,7 @@ fn main() {
         std::thread::spawn(move || {
             let start = Instant::now();
             let mut seen = String::new();
-            while start.elapsed() < Duration::from_secs(3) {
+            while start.elapsed() < Duration::from_secs(5) {
                 let bytes: Vec<u8> = link.take_output(64 * 1024);
                 if bytes.is_empty() {
                     std::thread::sleep(Duration::from_millis(5));
@@ -57,32 +57,54 @@ fn main() {
             },
         },
     );
-    let words = ["bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
+    let words: Vec<String> = (1..=60).map(|n| format!("line{n:02}\n\n")).collect();
     let tick = Rc::new(RefCell::new(0usize));
     {
         let board = Rc::clone(&board);
         let tick = Rc::clone(&tick);
-        app.set_interval(Duration::from_millis(150), move |cx| {
+        app.set_interval(Duration::from_millis(40), move |cx| {
             let n = *tick.borrow();
             if n < words.len() {
                 board.borrow_mut().apply(
                     cx.app(),
                     Change::AppendText {
                         index: 1,
-                        delta: format!(" {}", words[n]),
+                        delta: words[n].clone(),
                         stream: Stream::Text,
                     },
                 );
                 *tick.borrow_mut() += 1;
             }
+            board.borrow().fit(cx.app());
         });
     }
-    app.set_interval(Duration::from_millis(2000), |cx| cx.quit());
+    app.set_interval(Duration::from_millis(4000), |cx| cx.quit());
     app.run().expect("run");
     let out = drain.join().unwrap_or_default();
-    for word in [
-        "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf",
-    ] {
-        println!("{word}: painted {} times", out.matches(word).count());
+    let mut plain = String::new();
+    let mut chars = out.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            plain.push(ch);
+        }
     }
+    println!("frames {}", out.matches("\u{1b}[?2026h").count());
+    let tail: String = plain
+        .chars()
+        .rev()
+        .take(300)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    println!("tail: {tail:?}");
 }
