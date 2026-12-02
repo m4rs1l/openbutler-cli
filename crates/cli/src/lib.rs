@@ -13,6 +13,7 @@ pub mod data_dir;
 pub mod settings;
 pub mod ui;
 pub mod uninstall;
+pub mod visibility;
 
 /// The surface's adapter over the client ring. Only a build that carries the
 /// surface has anything to adapt.
@@ -24,7 +25,7 @@ use commands::run;
 use std::io::IsTerminal;
 use std::io::Write;
 
-use clap::Parser;
+use clap::{FromArgMatches, Parser, error::ErrorKind};
 
 /// The parsed subcommand tree (`openbutler --help`).
 #[derive(Debug, Parser)]
@@ -730,7 +731,29 @@ pub enum CliError {
 /// Parses real arguments, runs one command, prints, and picks the exit code:
 /// 0 success, 1 command/daemon failure, 2 usage (clap's own exit).
 pub fn main_entry() -> std::process::ExitCode {
-    let cli = Cli::parse();
+    // Help is the visibility surface: one tree (cached keys hide their
+    // rows) parses every argument and renders both help paths, so a
+    // member's `--help` never lists what its keys do not cover.
+    let matches = {
+        let tree = visibility::tree(&data_dir::data_dir());
+        match tree.try_get_matches_from(std::env::args_os()) {
+            Ok(matches) => matches,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+                ) =>
+            {
+                print!("{error}");
+                return std::process::ExitCode::SUCCESS;
+            }
+            Err(error) => error.exit(),
+        }
+    };
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
     let command = if cli.list_models {
         if cli.command.is_some() {
             eprintln!("openbutler: --list-models does not combine with a command.");
@@ -753,8 +776,8 @@ pub fn main_entry() -> std::process::ExitCode {
         }
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
-        let mut command = <Cli as clap::CommandFactory>::command();
-        let _ = command.write_long_help(&mut help);
+        let mut tree = visibility::tree(&data_dir::data_dir());
+        let _ = tree.write_long_help(&mut help);
         let _ = std::io::stdout().write_all(&help);
         let _ = std::io::stdout().write_all(b"\n");
         return std::process::ExitCode::from(2);

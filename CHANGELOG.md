@@ -16,16 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `enable`, each printing the sentence the host composed. The protocol
   pin moves to `d87baff` (capability keys, user actions, the audit user
   field and the notification surface).
-
-## [Unreleased]
-
-### Added
-
 - `openbutler connect … --password-stdin`: the sign-in password read from
   the first line of stdin instead of the terminal prompt - the same
   collection `admin create` and `user add` keep, so a scripted client can
   sign in without a tty. The terminal prompt stays the default and the
   refusal message now names the piped path.
+- Capability-aware help: `--help` renders from one parse tree where the
+  rows the acting account's keys do not cover are hidden (the
+  Discord-style rule - no refusal sentence, no row at all). The keys come
+  from the host (`status.capabilities`) and are remembered on every
+  successful ask as `visibility.json`; without a cache the full tree is
+  printed, so offline help never depends on a reachable daemon, and a
+  hidden branch still parses into the dispatch gate's own refusal.
 
 ## [0.0.11] - 2026-12-01
 

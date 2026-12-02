@@ -42,7 +42,12 @@ pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
     let mut client = crate::client::Client::connect(data_dir).await?;
     let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => Ok(result),
+        DaemonResponse::Success { result, .. } => {
+            // The host publishes its keys with the answer; remember them
+            // so the next help renders this account's own surface.
+            crate::visibility::persist(data_dir, &result);
+            Ok(result)
+        }
         DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
     }
 }

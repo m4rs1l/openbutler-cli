@@ -1,0 +1,350 @@
+//! Visibility: the client-side half of the agreed Discord rule -
+//! an option whose capability the account does not hold is never shown.
+//!
+//! The decision is not made here: the host publishes the acting account's
+//! keys in `status.capabilities`, and `about.report` publishes the
+//! action-to-capability contract. This module only persists what the host
+//! answered and renders the help tree without the branches the keys do not
+//! cover. No cache means the full tree: help never depends on a daemon
+//! being reachable.
+//!
+//! The table below maps every CLI subcommand to the capability its actions
+//! need (drift-pinned by `every_subcommand_is_classified`: a new
+//! subcommand fails the gate until its row is decided).
+
+use std::path::Path;
+
+use serde_json::Value;
+
+/// A subcommand that reaches the machine: no capability row of its own
+/// (local pairing or credential work, or a parent whose children carry
+/// the rows). Always shown.
+const LOCAL: &[&str] = &["connect", "help", "sessions", "daemon"];
+
+/// The capability every action behind a root subcommand needs.
+/// Unknown names default to visible (a new command never vanishes
+/// silently), but the drift test forces a decision before release.
+pub fn required_capability(command: &str) -> Option<&'static str> {
+    match command {
+        // The account surface and the host maintenance surface.
+        "admin" | "user" => Some("users.manage"),
+        "keys" => Some("keys.manage"),
+        "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
+        // The operational log, the ledgers and the audit chain.
+        "log" | "audit" | "events" | "actions" => Some("logs.read"),
+        // Host configuration and integrations (settings.setup lives here too).
+        "setup" | "permissions" | "mcp" => Some("settings.manage"),
+        // Reads and sessions: member-visible by their own keys.
+        "status" | "about" | "config" | "usage" => Some("status.read"),
+        "run" | "approve" => Some("sessions.write"),
+        "notifications" => Some("notifications"),
+        "skills" | "list-models" => Some("catalog.read"),
+        _ => None,
+    }
+}
+
+/// The capability a `daemon <sub>` row needs.
+pub fn daemon_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "status" => Some("status.read"),
+        "stop" | "restart" | "run" | "start" | "install" | "uninstall" => Some("host.manage"),
+        _ => None,
+    }
+}
+
+/// The capability a `sessions <sub>` row needs.
+pub fn sessions_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "prune" => Some("host.manage"),
+        "search" => Some("sessions.read"),
+        _ => None,
+    }
+}
+
+/// Persist the host's own answer when a response carries it (`status`).
+/// Best effort: a cache that cannot be written simply means the next
+/// help renders the full tree - never a wrong one.
+pub fn persist(data_dir: &Path, result: &Value) {
+    let Some(keys) = result.get("capabilities").and_then(Value::as_array) else {
+        return;
+    };
+    let capabilities: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+    if capabilities.is_empty() {
+        return;
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let payload = serde_json::json!({ "capabilities": capabilities, "at": at });
+    let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::write(data_dir.join("visibility.json"), payload.to_string());
+}
+
+/// The cached keys, or `None` when nothing trustworthy is cached.
+pub fn load(data_dir: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(data_dir.join("visibility.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let keys = value.get("capabilities")?.as_array()?;
+    let capabilities: Vec<String> = keys
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if capabilities.is_empty() {
+        None
+    } else {
+        Some(capabilities)
+    }
+}
+
+/// Does this row stay visible for the cached keys?
+fn visible(row: Option<&'static str>, keys: &[String]) -> bool {
+    match row {
+        None => true,
+        Some(needed) => keys.iter().any(|key| key == needed),
+    }
+}
+
+/// The parse tree: clap's own command tree with every branch the cached
+/// keys do not cover hidden. One factory serves parsing and both help
+/// paths, so what is hidden from help is hidden from `--help` rendering
+/// too (clap renders help from the tree it parses).
+pub fn tree(data_dir: &Path) -> clap::Command {
+    let caps = load(data_dir);
+    tree_for(caps.as_deref())
+}
+
+/// The same tree for an injected key set (tests and the cache-less path).
+pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
+    let mut command = <crate::Cli as clap::CommandFactory>::command();
+    let Some(keys) = keys else {
+        return command;
+    };
+    hide_named(&mut command, keys, required_capability);
+    // The two parents: their children carry the rows, and a parent whose
+    // every child is hidden goes with them.
+    hide_children(&mut command, "daemon", keys, daemon_capability);
+    hide_children(&mut command, "sessions", keys, sessions_capability);
+    command
+}
+
+/// Hide the rows whose capability the keys do not hold.
+fn hide_named(
+    command: &mut clap::Command,
+    keys: &[String],
+    table: fn(&str) -> Option<&'static str>,
+) {
+    let decision: Vec<(String, bool)> = command
+        .get_subcommands()
+        .map(|row| {
+            let name = row.get_name();
+            let hide = !LOCAL.contains(&name) && !visible(table(name), keys);
+            (name.to_owned(), hide)
+        })
+        .collect();
+    for (name, hide) in decision {
+        if hide {
+            hide_row(command, &name);
+        }
+    }
+}
+
+fn hide_children(
+    command: &mut clap::Command,
+    parent: &str,
+    keys: &[String],
+    table: fn(&str) -> Option<&'static str>,
+) {
+    let Some(decision) = command.find_subcommand_mut(parent).map(|child| {
+        child
+            .get_subcommands()
+            .map(|row| {
+                let name = row.get_name();
+                let hide = name != "help" && !visible(table(name), keys);
+                (name.to_owned(), hide)
+            })
+            .collect::<Vec<_>>()
+    }) else {
+        return;
+    };
+    let mut visible_children = 0usize;
+    if let Some(child) = command.find_subcommand_mut(parent) {
+        for (name, hide) in &decision {
+            if *hide {
+                hide_row(child, name);
+            } else {
+                visible_children += 1;
+            }
+        }
+    }
+    // Every row hidden: the parent itself is not a surface anymore.
+    if visible_children == 0 {
+        hide_row(command, parent);
+    }
+}
+
+/// `Command::hide` marks a row out of help; clap keeps parsing it, and
+/// the dispatch gate still owns the refusal (the button is gone, the
+/// lock behind it is the authority). The builder consumes the value, so
+/// the row is swapped out and returned hidden.
+fn hide_row(command: &mut clap::Command, name: &str) {
+    let Some(index) = command
+        .get_subcommands()
+        .position(|row| row.get_name() == name)
+    else {
+        return;
+    };
+    let Some(slot) = command.get_subcommands_mut().nth(index) else {
+        return;
+    };
+    let row = std::mem::replace(slot, clap::Command::new(""));
+    let Some(hidden) = command.get_subcommands_mut().nth(index) else {
+        return;
+    };
+    *hidden = row.hide(true);
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    /// The member's five keys (the approved seed).
+    fn member_keys() -> Vec<String> {
+        [
+            "sessions.read",
+            "sessions.write",
+            "catalog.read",
+            "status.read",
+            "notifications",
+        ]
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect()
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ob-visibility-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    /// The rendered help for an injected key set (what clap prints).
+    fn help_of(keys: Option<&[String]>) -> String {
+        let mut rendered = Vec::new();
+        let _ = tree_for(keys).write_long_help(&mut rendered);
+        String::from_utf8(rendered).unwrap_or_default()
+    }
+
+    #[test]
+    fn help_hides_the_manage_surface_for_member() {
+        let text = help_of(Some(&member_keys()));
+        // The options the keys do not carry are simply not there - the
+        // Discord rule: no refusal sentence, no row at all.
+        for hidden in ["user", "admin", "keys", "backup", "log", "audit", "setup"] {
+            assert!(
+                !text.contains(&format!("\n  {hidden} ")),
+                "`{hidden}` must be hidden:\n{text}"
+            );
+        }
+        // The member's own surface stays.
+        for shown in [
+            "status",
+            "sessions",
+            "run",
+            "about",
+            "connect",
+            "notifications",
+        ] {
+            assert!(
+                text.contains(&format!("\n  {shown} ")),
+                "`{shown}` must be visible:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_shows_the_full_tree_without_cache() {
+        let text = help_of(None);
+        for shown in ["user", "keys", "backup", "stop", "about"] {
+            assert!(
+                text.contains(&format!("\n  {shown} ")),
+                "`{shown}` must be visible without a cache:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn daemon_sub_help_hides_the_maintenance_rows() {
+        let keys = member_keys();
+        let mut rendered = Vec::new();
+        let _ = tree_for(Some(&keys))
+            .find_subcommand_mut("daemon")
+            .expect("daemon row stays for a member")
+            .write_long_help(&mut rendered);
+        let text = String::from_utf8(rendered).unwrap_or_default();
+        assert!(
+            text.contains("\n  status "),
+            "daemon status stays for a member:\n{text}"
+        );
+        for hidden in ["stop", "install", "uninstall"] {
+            assert!(
+                !text.contains(&format!("\n  {hidden} ")),
+                "`daemon {hidden}` must be hidden:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_subcommand_is_classified() {
+        // A new subcommand fails the gate until its row (or an explicit
+        // local classification) is decided.
+        let command = <crate::Cli as clap::CommandFactory>::command();
+        for row in command.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                LOCAL.contains(&name) || required_capability(name).is_some(),
+                "subcommand `{name}` has no visibility classification"
+            );
+        }
+        let daemon = command.find_subcommand("daemon").expect("daemon row");
+        for row in daemon.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || daemon_capability(name).is_some(),
+                "daemon subcommand `{name}` has no visibility classification"
+            );
+        }
+        let sessions = command.find_subcommand("sessions").expect("sessions row");
+        for row in sessions.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || sessions_capability(name).is_some(),
+                "sessions subcommand `{name}` has no visibility classification"
+            );
+        }
+    }
+
+    #[test]
+    fn persist_then_load_roundtrips() {
+        let dir = temp_dir("roundtrip");
+        let result = serde_json::json!({ "capabilities": ["status.read", "sessions.read"] });
+        persist(&dir, &result);
+        let loaded = load(&dir).expect("cache survives");
+        assert_eq!(loaded, ["status.read", "sessions.read"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persist_ignores_responses_without_keys() {
+        // An old daemon (or a response that never carried keys) writes
+        // nothing: the next help renders the full tree, never a wrong one.
+        let dir = temp_dir("no-keys");
+        persist(&dir, &serde_json::json!({ "pid": 7 }));
+        assert!(load(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
