@@ -12,9 +12,22 @@ use openbutler_protocol::DaemonStatus;
 
 use crate::CliError;
 
-/// Fetches `status` and prints the host's screen.
-pub async fn run(data_dir: &Path) -> Result<String, CliError> {
-    let result = super::ask(data_dir, "status").await?;
+/// Fetches `status` and prints the host's screen (or its raw answer with
+/// `--json`). The version this client carries rides along, so the host
+/// can compute the skew sentence itself.
+pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
+    let result = super::ask_with(
+        data_dir,
+        "status",
+        (
+            "clientVersion",
+            serde_json::json!(env!("CARGO_PKG_VERSION")),
+        ),
+    )
+    .await?;
+    if json {
+        return Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()));
+    }
     let status: DaemonStatus =
         serde_json::from_value(result).map_err(|source| CliError::Decode {
             action: "status",

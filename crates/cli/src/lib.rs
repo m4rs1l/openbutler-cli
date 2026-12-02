@@ -119,7 +119,11 @@ pub enum ActionsCommand {
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Command {
     /// Daemon and workspace status as the host reports it.
-    Status,
+    Status {
+        /// Print the host's raw answer (including its capabilities list).
+        #[arg(long)]
+        json: bool,
+    },
     /// List saved sessions, or prune the ones older than a window.
     Sessions {
         #[command(subcommand)]
@@ -479,7 +483,7 @@ pub enum DaemonCommand {
 /// point the same code at a fixture endpoint; `main` passes the real one.
 pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
     match command {
-        Command::Status => commands::status::run(data_dir).await,
+        Command::Status { json } => commands::status::run(data_dir, json).await,
         Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
         Command::Events { command } => commands::ledger::events(data_dir, command).await,
         Command::Actions { command } => commands::ledger::actions(data_dir, command).await,

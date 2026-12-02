@@ -5,7 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+### Added
+
+- `openbutler status --json`: the host's raw answer (its lines, the
+  notification count and the account's capability keys) as pretty JSON,
+  and both status paths now state the client's version so the host can
+  compute the skew sentence.
+
 
 ### Fixed
 

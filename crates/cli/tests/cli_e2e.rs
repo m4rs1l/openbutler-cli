@@ -181,7 +181,9 @@ async fn status_renders_the_host_report_line_by_line() {
     });
     let _server = serve(&dir, responder);
 
-    let text = execute(Command::Status, &dir).await.unwrap();
+    let text = execute(Command::Status { json: false }, &dir)
+        .await
+        .unwrap();
     assert_eq!(
         text,
         "pid:           4242\n\
@@ -214,6 +216,43 @@ async fn daemon_update_is_one_synchronized_call() {
         answer["sentence"].as_str().unwrap(),
         "Already on 0.0.13 - no newer release."
     );
+}
+
+#[tokio::test]
+async fn status_json_prints_the_raw_answer_with_the_version() {
+    let dir = unique_dir("status-json");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "status");
+        assert_eq!(
+            request.payload.get("clientVersion").and_then(Value::as_str),
+            Some(env!("CARGO_PKG_VERSION")),
+            "the client states its version so the host computes the skew"
+        );
+        let status = DaemonStatus {
+            capabilities: vec!["status.read".to_owned(), "sessions.read".to_owned()],
+            pid: 4242,
+            started_at: "2026-11-22T01:02:03Z".to_owned(),
+            connected_clients: 1,
+            schedules: None,
+            unresponsive: None,
+            entry: None,
+            build_id: None,
+            lines: vec![openbutler_protocol::ScreenLine::plain(
+                "pid:           4242",
+            )],
+        };
+        success(request, serde_json::to_value(&status).unwrap())
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(Command::Status { json: true }, &dir).await.unwrap();
+    let value: Value = serde_json::from_str(&text).expect("--json prints valid JSON");
+    assert_eq!(
+        value["capabilities"],
+        json!(["status.read", "sessions.read"]),
+        "the keys travel in the raw answer"
+    );
+    assert_eq!(value["pid"], json!(4242));
 }
 
 #[tokio::test]
@@ -337,7 +376,9 @@ async fn a_response_for_another_request_is_refused() {
 async fn a_missing_daemon_is_an_actionable_message() {
     let dir = unique_dir("absent");
 
-    let error = execute(Command::Status, &dir).await.unwrap_err();
+    let error = execute(Command::Status { json: false }, &dir)
+        .await
+        .unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains("cannot connect to the daemon"),

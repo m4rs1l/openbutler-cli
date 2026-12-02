@@ -37,7 +37,7 @@ struct StartupFailure {
 /// `openbutler daemon status` — the host's report, as `status` renders it.
 pub async fn status(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    commands::status::run(&data_dir).await
+    commands::status::run(&data_dir, false).await
 }
 
 /// `openbutler daemon stop` — graceful stop, then wait for the endpoint.
@@ -668,7 +668,17 @@ fn render_started(
 /// The host's status decoded (the render, the stop flow and the start
 /// readiness probe all speak through this).
 async fn status_report(data_dir: &Path) -> Result<openbutler_protocol::DaemonStatus, CliError> {
-    let result = commands::ask(data_dir, "status").await?;
+    // The version this client carries rides along: the host computes the
+    // skew sentence from its own build, and every client hears the same line.
+    let result = commands::ask_with(
+        data_dir,
+        "status",
+        (
+            "clientVersion",
+            serde_json::json!(env!("CARGO_PKG_VERSION")),
+        ),
+    )
+    .await?;
     serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "status",
         source,
