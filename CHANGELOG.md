@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every `status` request states the client version: the connect screen and
+  the stop/start/pid paths went through a single builder (`status_request`),
+  so no status path can silently lose the host's skew line; a source scan
+  refuses a bare `status` request built outside the builder.
 - `config update on|off` reaches the host: the CLI's protocol pin was left
   behind when the action was introduced, so `require_declared` refused it
   before dialing. Three gates now keep this class out: the pin itself moved,

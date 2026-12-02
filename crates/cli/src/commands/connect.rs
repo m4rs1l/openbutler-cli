@@ -13,7 +13,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::{BackendTarget, DaemonRequest, DaemonResponse, ScreenLine};
+use openbutler_protocol::{BackendTarget, ScreenLine};
 
 use crate::client::{Client, parse_address};
 use crate::remote::{self, StoredSession};
@@ -129,20 +129,18 @@ pub async fn run_with_source(
     remote::save(data_dir, &target, &session).map_err(CliError::Backend)?;
 
     // The host's own screen proves the connection with nothing composed here.
-    let request = DaemonRequest::new("status-after-connect", "status");
-    let lines = match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => result
-            .get("lines")
-            .cloned()
-            .map(serde_json::from_value::<Vec<ScreenLine>>)
-            .transpose()
-            .map_err(|source| CliError::Decode {
-                action: "status",
-                source,
-            })?
-            .unwrap_or_default(),
-        DaemonResponse::Failure { error, .. } => return Err(CliError::Answer(error)),
-    };
+    let request = super::status_request("status-after-connect");
+    let result = super::call_request(&mut client, request).await?;
+    let lines = result
+        .get("lines")
+        .cloned()
+        .map(serde_json::from_value::<Vec<ScreenLine>>)
+        .transpose()
+        .map_err(|source| CliError::Decode {
+            action: "status",
+            source,
+        })?
+        .unwrap_or_default();
 
     let mut text = ui::screen(&lines);
     if !text.is_empty() {

@@ -61,3 +61,89 @@ pub async fn ask_with(
     let mut client = crate::client::Client::connect(data_dir).await?;
     daemon::call_fields(&mut client, action, vec![field]).await
 }
+
+/// Every `status` request is built here so it always carries the client
+/// version: the host compares it with its own build and composes the skew
+/// line for the answer - no status path can silently lose that.
+pub(crate) fn status_request(label: &str) -> DaemonRequest {
+    let mut request = DaemonRequest::new(label.to_owned(), "status");
+    request.payload.insert(
+        "clientVersion".to_owned(),
+        Value::String(env!("CARGO_PKG_VERSION").to_owned()),
+    );
+    request
+}
+
+/// Send one already-shaped request: catalog gate, correlation and the
+/// success/failure union live in exactly one place.
+pub(crate) async fn call_request(
+    client: &mut crate::client::Client,
+    request: DaemonRequest,
+) -> Result<Value, CliError> {
+    daemon::require_declared(&request.action)?;
+    match client.call(&request).await? {
+        DaemonResponse::Success { result, .. } => Ok(result),
+        DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    /// Every status request states the client version - the host needs it
+    /// to compose the skew line, and a silently missing field would hide
+    /// a version mismatch from the operator.
+    #[test]
+    fn every_status_request_states_the_client_version() {
+        let request = status_request("status-after-connect");
+        assert_eq!(request.action, "status");
+        assert_eq!(
+            request.payload.get("clientVersion"),
+            Some(&Value::String(env!("CARGO_PKG_VERSION").to_owned())),
+            "the client version travels with every status request"
+        );
+    }
+
+    /// Source scan: outside this file (the single builder), no command may
+    /// assemble a bare `status` request - they all go through
+    /// `status_request`, so none can forget the version field.
+    #[test]
+    fn no_command_builds_a_status_request_around_the_builder() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest.join("src");
+        let mut violations = Vec::new();
+        for entry in walk(&src, &mut Vec::new()) {
+            let text = std::fs::read_to_string(&entry).expect("read source");
+            if entry.ends_with("commands/mod.rs") {
+                continue; // the builder itself lives here
+            }
+            // A real assembly of a bare `status` request, on one line:
+            // everything else (`status_request(...)`, decode labels) is not
+            // a request builder.
+            if text
+                .lines()
+                .any(|line| line.contains("DaemonRequest::new") && line.contains("\"status\""))
+            {
+                violations.push(entry.display().to_string());
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "build status through status_request(): {violations:?}"
+        );
+    }
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+        out.to_owned()
+    }
+}

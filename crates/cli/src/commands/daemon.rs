@@ -174,7 +174,9 @@ async fn stop_for_restart(data_dir: &Path) -> Result<(), CliError> {
         Err(ClientError::Unreachable { .. }) => return Ok(()),
         Err(error) => return Err(CliError::Client(error)),
     };
-    let pid = decode_status(call_on(&mut client, "status", None).await?)?.pid;
+    let pid =
+        decode_status(super::call_request(&mut client, super::status_request("status")).await?)?
+            .pid;
     let ack = call_on(
         &mut client,
         "stop",
@@ -260,7 +262,9 @@ async fn start_status(
         Err(error) => return Err(CliError::Client(error)),
     };
     if let Some(mut client) = connected {
-        let status = decode_status(call_on(&mut client, "status", None).await?)?;
+        let status = decode_status(
+            super::call_request(&mut client, super::status_request("status")).await?,
+        )?;
         let saved = persist_listen_on(&mut client, listen.as_deref(), no_listen).await?;
         return Ok(Started {
             status,
@@ -299,7 +303,8 @@ async fn start_status(
     // later boot binds it as well (the source persisted before spawning;
     // the write is the daemon's here, so it lands once the host answers).
     let mut client = crate::client::Client::connect_local(data_dir).await?;
-    let status = decode_status(call_on(&mut client, "status", None).await?)?;
+    let status =
+        decode_status(super::call_request(&mut client, super::status_request("status")).await?)?;
     let saved = persist_listen_on(&mut client, listen.as_deref(), no_listen).await?;
     Ok(Started {
         status,
@@ -325,23 +330,21 @@ pub(crate) async fn call_fields(
     action: &str,
     fields: Vec<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
-    require_declared(action)?;
     let mut request =
         openbutler_protocol::DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     for (key, value) in fields {
         request.payload.insert(key.to_owned(), value);
     }
-    match client.call(&request).await? {
-        openbutler_protocol::DaemonResponse::Success { result, .. } => Ok(result),
-        openbutler_protocol::DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
-    }
+    // `call_request` carries the catalog gate: one place refuses a name
+    // the contract does not declare.
+    super::call_request(client, request).await
 }
 
 /// Refuses a name the protocol's catalog does not declare. The host would
 /// answer "unknown action" too, but only after a dial and a frame; a client
 /// typo should not cost a round trip, and a name that is not in the contract
 /// is a client bug rather than a host condition.
-fn require_declared(action: &str) -> Result<(), CliError> {
+pub(crate) fn require_declared(action: &str) -> Result<(), CliError> {
     if openbutler_protocol::is_known(action) {
         return Ok(());
     }
