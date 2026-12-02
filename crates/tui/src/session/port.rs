@@ -847,4 +847,67 @@ mod tests {
             matches!(session.poll(), Next::Closed).then_some(())
         });
     }
+
+    /// The surface's whole command set stays inside the member's keys.
+    ///
+    /// One row per `Command` variant, paired with the action its adapters
+    /// send; the action's capability comes from the protocol catalog, so
+    /// the seed assertion reads the same table the dispatch gate does.
+    /// The mapping `match` is exhaustive: a new variant does not compile
+    /// here until its action row is written, which is the moment this
+    /// assertion has to decide what it means for a member.
+    #[test]
+    fn every_surface_command_stays_within_the_member_keys() {
+        let member = [
+            "sessions.read",
+            "sessions.write",
+            "catalog.read",
+            "status.read",
+            "notifications",
+        ];
+        let pairs = [
+            (Command::Send(String::new()), "session.send"),
+            (
+                Command::Approve {
+                    request_id: String::new(),
+                    allow: true,
+                },
+                "session.approve",
+            ),
+            (
+                Command::Answer {
+                    question_id: String::new(),
+                    answer: None,
+                },
+                "session.answer",
+            ),
+            (Command::Stop, "session.stop"),
+            (Command::Compact, "session.compact"),
+            (Command::Search(String::new()), "session.search"),
+            (Command::Attach { session: None }, "attach"),
+        ];
+        for (command, action) in pairs {
+            // Exhaustive over the enum: adding a variant without a row
+            // here fails the build (E0004), not the host's live gate.
+            fn wire_action(command: &Command) -> &'static str {
+                match command {
+                    Command::Send(_) => "session.send",
+                    Command::Approve { .. } => "session.approve",
+                    Command::Answer { .. } => "session.answer",
+                    Command::Stop => "session.stop",
+                    Command::Compact => "session.compact",
+                    Command::Search(_) => "session.search",
+                    Command::Attach { .. } => "attach",
+                }
+            }
+            assert_eq!(wire_action(&command), action, "row drift for {command:?}");
+            let entry = openbutler_protocol::find(action)
+                .unwrap_or_else(|| panic!("{action} must be catalogued"));
+            let key = entry.capability.as_str();
+            assert!(
+                member.contains(&key),
+                "{command:?} reaches `{action}` which needs `{key}` - outside the member seed"
+            );
+        }
+    }
 }

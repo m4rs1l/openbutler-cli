@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   successful ask as `visibility.json`; without a cache the full tree is
   printed, so offline help never depends on a reachable daemon, and a
   hidden branch still parses into the dispatch gate's own refusal.
+- A pin on the TUI's command surface: every `Command` variant's action
+  resolves through the protocol catalog into the approved member seed,
+  and the mapping match is exhaustive - a new variant fails to build
+  until its row decides what it means for a member.
 
 ## [0.0.11] - 2026-12-01
 
