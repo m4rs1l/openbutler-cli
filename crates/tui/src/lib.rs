@@ -645,6 +645,10 @@ impl Board {
                     // A thought streams with its header showing, not its body:
                     // legacy keeps the text behind "Thought for".
                     row.grow(&delta, stream == Stream::Text);
+                    // Text that grows past the viewport must carry the view
+                    // with it; without this the answer looked stopped at the
+                    // screen's edge until the next row moved the view.
+                    self.gaze();
                 }
             }
             Change::Local(entry) => {
@@ -3867,6 +3871,9 @@ mod tests {
                         stream: Stream::Text,
                     },
                 );
+                // A frame is painted after every batch, as the real loop does:
+                // the view must already have followed the text by then.
+                app.render();
             }
         }
         let text = screen(&app);

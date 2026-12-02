@@ -184,6 +184,11 @@ pub struct Surface {
     /// What the bar already says, so a patch that changes nothing about it
     /// does not repaint it once per token.
     head: Option<Head>,
+    /// What the run row last said. The host repeats the whole run state in
+    /// every patch, so without this a streamed turn redraws the run view once
+    /// per token - a live long turn measured 2645 run changes against 2639
+    /// text deltas.
+    run: Option<RunView>,
 }
 
 impl Surface {
@@ -223,10 +228,12 @@ impl Surface {
 
                 let head = head_of(&snapshot.session.meta);
                 self.head = Some(head.clone());
+                let run = RunView::of(&snapshot.run);
+                self.run = Some(run.clone());
                 Ok(vec![
                     Change::Head(head),
                     Change::Reset(entries),
-                    Change::Run(RunView::of(&snapshot.run)),
+                    Change::Run(run),
                 ])
             }
             DaemonEvent::Patch { version, patch } => {
@@ -298,7 +305,11 @@ impl Surface {
                         }
                     }
                 }
-                changes.push(Change::Run(RunView::of(&patch.run)));
+                let run = RunView::of(&patch.run);
+                if self.run.as_ref() != Some(&run) {
+                    self.run = Some(run.clone());
+                    changes.push(Change::Run(run));
+                }
                 Ok(changes)
             }
             DaemonEvent::Notification {
@@ -933,6 +944,36 @@ mod tests {
         assert!(
             matches!(changes.first(), Some(Change::Head(head)) if head.title == "renamed"),
             "{changes:#?}"
+        );
+    }
+    /// The host repeats the run state in every patch: one live long turn
+    /// arrived as 2645 run changes next to 2639 text deltas. A patch that
+    /// says nothing new about the run draws nothing new about it, and one
+    /// that turns the run on still does.
+    #[test]
+    fn a_patch_that_leaves_the_run_alone_says_nothing_about_it() {
+        let mut surface = Surface::default();
+        collect(
+            &mut surface,
+            &snapshot(r#"{"kind":"user","text":"go"}"#, ""),
+        );
+        let quiet = collect(
+            &mut surface,
+            &patch(&delta("", "", r#"{"index":0,"delta":"partial"}"#), RUN),
+        );
+        assert!(
+            !quiet.iter().any(|change| matches!(change, Change::Run(_))),
+            "an unchanged run must not be redrawn: {quiet:#?}"
+        );
+        let busy = RUN.replace("\"busy\":false", "\"busy\":true");
+        let loud = collect(
+            &mut surface,
+            &patch(&delta("", "", r#"{"index":0,"delta":" more"}"#), &busy),
+        );
+        assert!(
+            loud.iter()
+                .any(|change| matches!(change, Change::Run(run) if run.busy)),
+            "a run that turns busy must be redrawn: {loud:#?}"
         );
     }
 }
