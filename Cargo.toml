@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/cli", "crates/client", "crates/tui"]
 
 [workspace.package]
-version = "0.0.12"
+version = "0.0.13"
 edition = "2024"
 license = "MIT"
 
@@ -17,7 +17,7 @@ opentui = "0.9.9"
 
 # The wire contract. Declared here once so the client ring and every crate
 # above it pin the same revision.
-openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "e77fc70f491c5d743741bac005a2a6a481d836d3", version = "0.0.4" }
+openbutler-protocol = { git = "https://github.com/m4rs1l/openbutler-protocol", rev = "4cca272b50c602bcb12824bc857a20d5d579b12d", version = "0.0.5" }
 
 # Workspace-wide lints. Crates opt in with `[lints] workspace = true`.
 [workspace.lints.rust]
