@@ -194,6 +194,29 @@ async fn status_renders_the_host_report_line_by_line() {
 }
 
 #[tokio::test]
+async fn daemon_update_is_one_synchronized_call() {
+    let dir = unique_dir("daemon-update");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "daemon.update");
+        success(
+            request,
+            json!({ "sentence": "Already on 0.0.13 - no newer release." }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    // The arm contract: one action, the host's sentence back. (`ask_live`'s
+    // status probe is the shared install/uninstall path, covered there.)
+    let answer = openbutler_cli::commands::ask(&dir, "daemon.update")
+        .await
+        .unwrap();
+    assert_eq!(
+        answer["sentence"].as_str().unwrap(),
+        "Already on 0.0.13 - no newer release."
+    );
+}
+
+#[tokio::test]
 async fn config_update_flips_the_switch_over_the_wire() {
     let dir = unique_dir("cfg-update");
     let responder: Responder = Arc::new(|request| {
