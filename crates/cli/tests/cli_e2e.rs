@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
-    ActionsCommand, CliError, Command, DaemonCommand, EventsCommand, NotificationsCommand,
-    SessionsCommand, UserCommand, execute,
+    ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, EventsCommand,
+    NotificationsCommand, OnOff, SessionsCommand, UserCommand, execute,
 };
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
@@ -160,6 +160,7 @@ async fn status_renders_the_host_report_line_by_line() {
     let responder: Responder = Arc::new(|request| {
         assert_eq!(request.action, "status");
         let status = DaemonStatus {
+            capabilities: Vec::new(),
             pid: 4242,
             started_at: "2026-11-22T01:02:03Z".to_owned(),
             connected_clients: 1,
@@ -190,6 +191,27 @@ async fn status_renders_the_host_report_line_by_line() {
          entry:         dist/index.js\n\
          build:         source"
     );
+}
+
+#[tokio::test]
+async fn config_update_flips_the_switch_over_the_wire() {
+    let dir = unique_dir("cfg-update");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "settings.set-update");
+        assert_eq!(request.payload.get("enabled"), Some(&json!(true)));
+        success(request, json!({ "enabled": true }))
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Config {
+            command: Some(ConfigCommand::Update { state: OnOff::On }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "Update retrieval is on.");
 }
 
 #[tokio::test]
@@ -991,6 +1013,7 @@ async fn a_run_that_never_starts_fails_with_the_start_sentence() {
 
 fn status_fixture(pid: u32) -> Value {
     let status = DaemonStatus {
+        capabilities: Vec::new(),
         pid,
         started_at: "2026-11-22T02:00:00Z".to_owned(),
         connected_clients: 2,

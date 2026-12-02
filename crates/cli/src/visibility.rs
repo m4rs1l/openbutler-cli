@@ -54,6 +54,15 @@ pub fn daemon_capability(sub: &str) -> Option<&'static str> {
     }
 }
 
+/// The capability a `config <sub>` row needs (the bare `config` screen is
+/// `status.read` at the root; the switch inside it is a settings write).
+pub fn config_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "update" => Some("settings.manage"),
+        _ => None,
+    }
+}
+
 /// The capability a `sessions <sub>` row needs.
 pub fn sessions_capability(sub: &str) -> Option<&'static str> {
     match sub {
@@ -128,6 +137,7 @@ pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
     // every child is hidden goes with them.
     hide_children(&mut command, "daemon", keys, daemon_capability);
     hide_children(&mut command, "sessions", keys, sessions_capability);
+    hide_children(&mut command, "config", keys, config_capability);
     command
 }
 
@@ -212,6 +222,28 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    /// The Discord rule reaches nested rows too: `config update` needs
+    /// `settings.manage`, and the parent's `status.read` must not mask it.
+    fn config_update_hidden(keys: &[String]) -> bool {
+        tree_for(Some(keys))
+            .find_subcommand("config")
+            .and_then(|config| config.find_subcommand("update"))
+            .map(|row| row.is_hide_set())
+            .expect("the config update row exists in the tree")
+    }
+
+    #[test]
+    fn help_hides_config_update_without_settings_manage() {
+        assert!(
+            config_update_hidden(&member_keys()),
+            "`config update` must be hidden: the member keys carry no settings.manage"
+        );
+        assert!(
+            !config_update_hidden(&["settings.manage".to_owned()]),
+            "`config update` must stay visible when settings.manage is held"
+        );
+    }
 
     /// The member's five keys (the approved seed).
     fn member_keys() -> Vec<String> {

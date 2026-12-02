@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `config update on|off` reaches the host: the CLI's protocol pin was left
+  behind when the action was introduced, so `require_declared` refused it
+  before dialing. Three gates now keep this class out: the pin itself moved,
+  the real wire call is pinned end to end (`cli_e2e`), and both repos run a
+  `pinsync` CI job that fails whenever the CLI's pin trails the daemon's
+  (the 2026-12-02 incident).
+- `config update` joins the visibility table: `settings.manage` decides the
+  nested row, and a new `hide_children("config")` pass stops the parent's
+  `status.read` from masking it (pinned both ways: hidden for member keys,
+  visible with the manage key).
+
 ## [0.0.12] - 2026-12-02
 
 ### Added
