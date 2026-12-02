@@ -47,7 +47,9 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
 pub fn daemon_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "status" => Some("status.read"),
-        "stop" | "restart" | "run" | "start" | "install" | "uninstall" => Some("host.manage"),
+        "stop" | "restart" | "run" | "start" | "install" | "uninstall" | "update" => {
+            Some("host.manage")
+        }
         _ => None,
     }
 }

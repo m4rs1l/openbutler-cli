@@ -699,6 +699,103 @@ pub async fn uninstall(data_dir: &Path) -> Result<String, CliError> {
     sentence_of(result, "daemon.uninstall")
 }
 
+/// `openbutler daemon update` - apply a staged patch. The retrieve half
+/// (the background check) already downloaded, verified and extracted it;
+/// this is the operator-owned swap: stop the host, keep the previous
+/// binary as `.old`, put the staged one in place, start again. Any
+/// failure restores the backup - a half-applied update never stays.
+pub async fn update(data_dir: &Path) -> Result<String, CliError> {
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    let Some(staged) = newest_staged(&data_dir)? else {
+        return Ok(
+            "No staged update: the background check stages patch releases; nothing is staged yet."
+                .to_owned(),
+        );
+    };
+    let exe = resolve_daemon_exe()?;
+    let stopped = stop(&data_dir).await?;
+    apply_staged(&exe, &staged.binary)?;
+    let _ = std::fs::remove_dir_all(&staged.directory);
+    let started = start(&data_dir, None, false).await?;
+    Ok(format!(
+        "Staged update {} applied. {stopped} {started}",
+        staged.version
+    ))
+}
+
+/// A staged update read from its manifest: the newest version wins when
+/// several are waiting.
+struct Staged {
+    version: String,
+    binary: std::path::PathBuf,
+    directory: std::path::PathBuf,
+}
+
+fn newest_staged(data_dir: &Path) -> Result<Option<Staged>, CliError> {
+    let updates = data_dir.join("updates");
+    let Ok(entries) = std::fs::read_dir(&updates) else {
+        return Ok(None);
+    };
+    let mut staged: Vec<Staged> = Vec::new();
+    for entry in entries.flatten() {
+        let directory = entry.path();
+        let Ok(text) = std::fs::read_to_string(directory.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(version) = manifest["version"].as_str() else {
+            continue;
+        };
+        let binary_name = manifest["binary"].as_str().unwrap_or("openbutlerd");
+        let binary = directory.join(binary_name);
+        if !binary.is_file() {
+            continue;
+        }
+        staged.push(Staged {
+            version: version.to_owned(),
+            binary,
+            directory,
+        });
+    }
+    staged.sort_by(|left, right| {
+        version_cmp_key(&right.version).cmp(&version_cmp_key(&left.version))
+    });
+    Ok(staged.into_iter().next())
+}
+
+/// `(major, minor, patch)` ordering for staged versions; unparseable
+/// versions sort last rather than crash a swap.
+fn version_cmp_key(version: &str) -> (u64, u64, u64) {
+    let mut parts = version.trim_start_matches('v').split('.');
+    let major = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+/// The swap itself: the running binary steps aside as `.old`, the staged
+/// one takes its place. A failure at any point puts `.old` back.
+fn apply_staged(exe: &Path, staged_binary: &Path) -> Result<(), CliError> {
+    let backup = exe.with_extension("old");
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(exe, &backup).map_err(|error| {
+        CliError::Stop(format!("cannot step the current binary aside: {error}"))
+    })?;
+    // The staging directory and the install path can sit on different
+    // volumes, where rename refuses; a copy is the fallback.
+    let moved = std::fs::rename(staged_binary, exe)
+        .or_else(|_| std::fs::copy(staged_binary, exe).map(|_| ()));
+    if let Err(error) = moved {
+        let _ = std::fs::rename(&backup, exe);
+        return Err(CliError::Stop(format!(
+            "cannot put the staged binary in place: {error}"
+        )));
+    }
+    Ok(())
+}
+
 /// The host must answer this one: when the pipe is quiet the host is down,
 /// so it is started and the action is asked of the running host.
 async fn ask_live(data_dir: &Path, action: &str) -> Result<serde_json::Value, CliError> {
@@ -720,8 +817,16 @@ fn sentence_of(result: serde_json::Value, action: &str) -> Result<String, CliErr
 
 #[cfg(test)]
 mod tests {
-    use super::render_restarted;
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{apply_staged, newest_staged, render_restarted, update};
     use std::path::Path;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ob-cli-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     /// The background child must resolve the same data directory this CLI
     /// resolved, and its cold-start flags must reach it as arguments.
@@ -838,6 +943,104 @@ mod tests {
             render_restarted(4242),
             "Background host restarted (pid 4242).\nOpen sessions reconnect automatically."
         );
+    }
+
+    fn write_manifest(directory: &Path, version: &str, binary: &str) {
+        std::fs::create_dir_all(directory).unwrap();
+        std::fs::write(
+            directory.join("manifest.json"),
+            serde_json::json!({ "version": version, "binary": binary }).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn staged_updates_read_the_manifest_and_the_newest_wins() {
+        let root = temp_dir("staged-newest");
+        // Two waiting patches; the manifest without its binary is skipped.
+        write_manifest(
+            &root.join("updates").join("0.0.12"),
+            "0.0.12",
+            "openbutlerd",
+        );
+        std::fs::write(
+            root.join("updates").join("0.0.12").join("openbutlerd"),
+            b"old",
+        )
+        .unwrap();
+        write_manifest(
+            &root.join("updates").join("0.0.13"),
+            "0.0.13",
+            "openbutlerd",
+        );
+        std::fs::write(
+            root.join("updates").join("0.0.13").join("openbutlerd"),
+            b"new",
+        )
+        .unwrap();
+        write_manifest(
+            &root.join("updates").join("0.0.14"),
+            "0.0.14",
+            "openbutlerd",
+        );
+        // 0.0.14 carries no binary: it can never be applied, so it is not staged.
+
+        let staged = newest_staged(&root)
+            .unwrap()
+            .expect("a staged update waits");
+        assert_eq!(staged.version, "0.0.13");
+        assert_eq!(std::fs::read(&staged.binary).unwrap(), b"new");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn no_staging_directory_says_so() {
+        let root = temp_dir("staged-none");
+        let outcome = update(&root).await.unwrap();
+        assert!(
+            outcome.contains("No staged update"),
+            "the sentence, got: {outcome}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn apply_swaps_the_binary_and_keeps_the_old_one() {
+        let root = temp_dir("apply-swap");
+        let exe = root.join("openbutlerd");
+        let staged = root.join("staged");
+        std::fs::write(&exe, b"running build").unwrap();
+        std::fs::write(&staged, b"staged build").unwrap();
+
+        apply_staged(&exe, &staged).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"staged build");
+        assert_eq!(
+            std::fs::read(root.join("openbutlerd.old")).unwrap(),
+            b"running build",
+            "the previous binary is the rollback copy"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn apply_failure_restores_the_current_binary() {
+        let root = temp_dir("apply-fail");
+        let exe = root.join("openbutlerd");
+        let missing = root.join("not-there");
+        std::fs::write(&exe, b"running build").unwrap();
+
+        let error = apply_staged(&exe, &missing).unwrap_err();
+        assert!(
+            error.to_string().contains("cannot put the staged binary"),
+            "the sentence, got: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&exe).unwrap(),
+            b"running build",
+            "a failed swap never leaves the machine without its binary"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

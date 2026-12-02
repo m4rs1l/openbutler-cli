@@ -447,6 +447,9 @@ pub enum DaemonCommand {
     Install,
     /// Remove the login entry.
     Uninstall,
+    /// Apply a staged patch: stop the host, swap the binary (the old
+    /// one kept as `.old`), start again.
+    Update,
 }
 
 /// Runs one command and returns its rendered stdout text.
@@ -473,6 +476,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             }
             DaemonCommand::Install => commands::daemon::install(data_dir).await,
             DaemonCommand::Uninstall => commands::daemon::uninstall(data_dir).await,
+            DaemonCommand::Update => commands::daemon::update(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {

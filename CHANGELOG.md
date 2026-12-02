@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolves through the protocol catalog into the approved member seed,
   and the mapping match is exhaustive - a new variant fails to build
   until its row decides what it means for a member.
+- `openbutler daemon update`: the operator-owned half of the patch
+  pipeline. It applies the staged release the background check
+  prepared - stop the host, keep the previous binary as `.old`, put the
+  staged one in place, start again - and a failure at any point puts
+  `.old` back. With nothing staged it says so and changes nothing.
 
 ## [0.0.11] - 2026-12-01
 
