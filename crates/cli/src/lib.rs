@@ -119,9 +119,9 @@ pub enum ActionsCommand {
 /// The S1 command set; the tree grows with each slice.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Command {
-    /// Daemon and workspace status as the host reports it.
+    /// What the host is doing now: build, sessions, clients, workspace.
     Status {
-        /// Print the host's raw answer (including its capabilities list).
+        /// Print the host's answer as JSON, capability keys included.
         #[arg(long)]
         json: bool,
     },
@@ -130,13 +130,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SessionsCommand>,
     },
-    /// One-shot request: run it, print the answer, exit.
+    /// Send one request to the agent, print its answer, exit.
     Run {
         /// The request text for the agent.
         #[arg(value_name = "REQUEST")]
         request: String,
     },
-    /// Background-host lifecycle: start, status, stop, restart, foreground run, and the login entry.
+    /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
     Daemon {
         #[command(subcommand)]
         command: Option<DaemonCommand>,
@@ -176,9 +176,9 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
     },
-    /// Read the host's structured log (the log system's query surface).
+    /// Read the host's log: newest first, with filters and --follow.
     Log {
-        /// Move a threshold instead of querying: error | warn | info | debug | trace.
+        /// Change a level instead of reading: error | warn | info | debug | trace.
         #[arg(
             long,
             value_name = "LEVEL",
@@ -217,7 +217,7 @@ pub enum Command {
         #[arg(long)]
         oldest: bool,
     },
-    /// Read the audit chain (append-only evidence of who did what).
+    /// Read the audit chain: who did what, newest first (append-only).
     Audit {
         /// Exact audit event, e.g. audit.key_changed (sent as `event`).
         #[arg(long)]
@@ -276,23 +276,23 @@ pub enum Command {
         /// Only rows of this provider/model (a bare provider also works).
         #[arg(long)]
         model: Option<String>,
-        /// Emit the machine-readable report instead of the render.
+        /// Print raw JSON instead of the table.
         #[arg(long)]
         json: bool,
     },
-    /// Read the durable event ledger.
+    /// Read the recorded background events (retry and prune included).
     Events {
         #[command(subcommand)]
         command: Option<EventsCommand>,
     },
-    /// Read the durable tool action ledger.
+    /// Read the tool calls the agent has run, with their outcomes.
     Actions {
         #[command(subcommand)]
         command: Option<ActionsCommand>,
     },
     /// First-run setup wizard (interactive).
     Setup,
-    /// The manager screen: providers, default model, readiness.
+    /// Providers, the default model, and readiness at a glance.
     Config {
         /// `config update on|off` flips the patch retrieval switch.
         #[command(subcommand)]
@@ -303,7 +303,7 @@ pub enum Command {
 
     /// Snapshot the host data directory into a timestamped backup.
     Backup {
-        /// Emit the machine-readable report instead of the render.
+        /// Print raw JSON instead of the table.
         #[arg(long)]
         json: bool,
     },
@@ -311,8 +311,7 @@ pub enum Command {
     /// List the global Agent Skills this machine offers.
     Skills,
 
-    /// The browser surface this host serves.
-    /// The global MCP server manager.
+    /// Manage the Model Context Protocol servers this client uses.
     Mcp {
         /// list | add | remove (bare: the interactive menu).
         action: Option<String>,
@@ -322,7 +321,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<KeysCommand>,
     },
-    /// The approval posture: mode, timeouts, review model.
+    /// The approval rules: mode, timeouts, reviewer model.
     Permissions {
         /// workspace | auto-review | full-access (bare: show the current one).
         mode: Option<String>,
@@ -336,13 +335,13 @@ pub enum Command {
         #[arg(long, value_name = "PROVIDER/MODEL")]
         review_model: Option<String>,
     },
-    /// Sign this client in to a host, or forget the stored backend.
+    /// Sign in to a host, or forget the saved connection.
     Connect {
         /// The host and port, e.g. 100.64.0.5:45280.
         target: Option<String>,
         /// The account username.
         username: Option<String>,
-        /// Drop the stored backend instead of signing in.
+        /// Forget the saved connection instead of signing in.
         #[arg(long)]
         forget: bool,
         /// Read the password from the first line of stdin instead of prompting.
@@ -373,9 +372,7 @@ pub enum OnOff {
     Off,
 }
 
-/// `openbutler daemon` subcommands; bare `daemon` means `status`, the
-/// source's default.
-/// `openbutler keys` subcommands; bare `keys` means `list`.
+/// `openbutler notifications` subcommands: the mark-read half.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum NotificationsCommand {
     /// Mark notifications read: one id, or --all for the whole inbox.
@@ -390,7 +387,7 @@ pub enum NotificationsCommand {
 
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum UserCommand {
-    /// List the accounts (no verifiers leave the host).
+    /// List the accounts.
     List,
     /// Add an account under a role; the password is prompted, never an argument.
     Add {
@@ -455,9 +452,9 @@ pub enum DaemonCommand {
     Status,
     /// Stop the background host gracefully.
     Stop,
-    /// Recycle the host: stop it, wait for the endpoint, start it again.
+    /// Restart the host: stop it, wait for it to go, start it again.
     Restart,
-    /// Run the host in the foreground (entry points use this).
+    /// Run the host in the foreground.
     Run {
         /// Remote listener for this run (`host:port`); not saved.
         #[arg(long, value_name = "HOST:PORT", conflicts_with = "no_listen")]
@@ -468,19 +465,18 @@ pub enum DaemonCommand {
     },
     /// Start the background host (or report the running one).
     Start {
-        /// Save the remote listener every later boot binds (`host:port`).
+        /// Save the listener address (host:port) for every later start.
         #[arg(long, value_name = "HOST:PORT", conflicts_with = "no_listen")]
         listen: Option<String>,
         /// Refuse the saved listener for this run and clear it.
         #[arg(long)]
         no_listen: bool,
     },
-    /// Register the login entry that starts the host at sign-in.
+    /// Start the host automatically at sign-in.
     Install,
-    /// Remove the login entry.
+    /// Stop starting the host at sign-in.
     Uninstall,
-    /// Apply a staged patch: stop the host, swap the binary (the old
-    /// one kept as `.old`), start again.
+    /// Check for a newer release, install it, and restart the host.
     Update,
 }
 

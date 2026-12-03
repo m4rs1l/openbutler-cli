@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   oldest matches first; the default stays the host's newest-first
   answer, and the flag rides as the payload's `order` field.
 
+### Changed
+
+- The command help reads in plain language: lifecycle, log, audit,
+  events, actions, config and connect say what a person would do, the
+  stale `mcp` browser line is gone, and internal phrasing (query
+  surface, ledger, backend, render) is out.
+
 ## [0.0.14] - 2026-12-03
 
 ### Changed
