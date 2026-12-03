@@ -199,39 +199,52 @@ async fn status_renders_the_host_report_line_by_line() {
     );
 }
 
-/// Compatibility from facts: when the host declares actions this build
-/// does not know, the status screen names them - version numbers alone
-/// never decide (the versions may differ and still speak one contract).
+/// Compatibility from facts: the client states the actions it knows in
+/// its status request, and only the host composes the advice - this
+/// client never prints an action-name dump of its own.
 #[tokio::test]
-async fn status_names_the_actions_this_build_does_not_know() {
+async fn status_states_its_known_actions_and_prints_only_the_hosts_line() {
     let dir = unique_dir("status-parity");
-    let responder: Responder = Arc::new(|request| match request.action.as_str() {
-        "status" => {
-            let status = DaemonStatus {
-                capabilities: Vec::new(),
-                pid: 4242,
-                started_at: "2026-11-22T01:02:03Z".to_owned(),
-                connected_clients: 1,
-                schedules: None,
-                unresponsive: None,
-                entry: None,
-                build_id: Some(None),
-                lines: vec![openbutler_protocol::ScreenLine::plain(
-                    "build:         source",
-                )],
-            };
-            success(request, serde_json::to_value(&status).unwrap())
+    let seen: Arc<std::sync::Mutex<Vec<serde_json::Value>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mirror = Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request| {
+        if request.action == "status" {
+            mirror
+                .lock()
+                .unwrap()
+                .push(serde_json::Value::Object(request.payload.clone()));
         }
-        "about.report" => success(
-            request,
-            json!({
-                "actions": [
-                    { "action": "session.search", "capability": "sessions.read" },
-                    { "action": "host.only.action", "capability": "host.manage" }
-                ]
-            }),
-        ),
-        other => panic!("unexpected action: {other}"),
+        match request.action.as_str() {
+            "status" => {
+                let status = DaemonStatus {
+                    capabilities: Vec::new(),
+                    pid: 4242,
+                    started_at: "2026-11-22T01:02:03Z".to_owned(),
+                    connected_clients: 1,
+                    schedules: None,
+                    unresponsive: None,
+                    entry: None,
+                    build_id: Some(None),
+                    lines: vec![
+                        openbutler_protocol::ScreenLine::plain("build:         source"),
+                        openbutler_protocol::ScreenLine::plain(
+                            "This client is out of date: update it.",
+                        ),
+                    ],
+                };
+                success(request, serde_json::to_value(&status).unwrap())
+            }
+            "about.report" => success(
+                request,
+                json!({
+                    "actions": [
+                        { "action": "session.search", "capability": "sessions.read" }
+                    ]
+                }),
+            ),
+            other => panic!("unexpected action: {other}"),
+        }
     });
     let _server = serve(&dir, responder);
 
@@ -239,12 +252,31 @@ async fn status_names_the_actions_this_build_does_not_know() {
         .await
         .unwrap();
     assert!(
-        text.contains("daemon declares 1 action(s) this build does not know: host.only.action"),
-        "the one unfamiliar action is named: {text:?}"
+        text.contains("This client is out of date: update it."),
+        "the host's advice is printed: {text:?}"
     );
     assert!(
-        !text.contains("session.search"),
-        "actions this build knows stay silent: {text:?}"
+        !text.contains("daemon declares"),
+        "no client-side name dump: {text:?}"
+    );
+
+    let payloads = seen.lock().unwrap();
+    let actions = payloads
+        .first()
+        .and_then(|payload| payload.get("actions"))
+        .and_then(serde_json::Value::as_array)
+        .expect("the status request states the actions it knows");
+    let names: Vec<&str> = actions
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        names.contains(&"status"),
+        "its own catalog travels: {names:?}"
+    );
+    assert!(
+        !names.contains(&"host.only.action"),
+        "a host-only name never comes from this client: {names:?}"
     );
 }
 

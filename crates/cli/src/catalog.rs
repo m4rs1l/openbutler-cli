@@ -1,12 +1,12 @@
 //! The host's live action catalog, cached beside the visibility
 //! snapshot.
 //!
-//! Compatibility is decided here from facts, never from version numbers:
-//! `status` refreshes the host's declared action list (`about.report`),
-//! and two readers consume it - `require_declared`, so a stale pin never
-//! refuses an action the host actually declares, and the status screen,
-//! which names the actions this build does not know. A cache miss falls
-//! back to the pinned catalog: offline help keeps working.
+//! The host's declared action list is refreshed from `about.report`;
+//! `require_declared` reads it so a stale pin never refuses an action
+//! the host actually declares. The compatibility advice belongs to the
+//! host (it compares the actions this client sent with its own catalog);
+//! a cache miss falls back to the pinned catalog, so offline help keeps
+//! working.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -76,18 +76,4 @@ pub fn store(data_dir: &Path, about: &Value) {
 /// means "no evidence" - the pinned catalog decides after this.
 pub fn host_declares(data_dir: &Path, action: &str) -> bool {
     cached(data_dir).is_some_and(|actions| actions.iter().any(|known| known == action))
-}
-
-/// The actions the host declares that this build does not know: the one
-/// direction version skew can actually produce (the pin may trail the
-/// host, never lead it - pinsync keeps that). Empty on a cache miss.
-pub fn host_lacks(data_dir: &Path) -> Vec<String> {
-    cached(data_dir)
-        .map(|actions| {
-            actions
-                .into_iter()
-                .filter(|action| !openbutler_protocol::is_known(action))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
 }

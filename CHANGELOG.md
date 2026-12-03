@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   events, actions, config and connect say what a person would do, the
   stale `mcp` browser line is gone, and internal phrasing (query
   surface, ledger, backend, render) is out.
+- `status` states this build's action list in its request and prints
+  only what the host composed: the client-side action-name dump is gone
+  (the host compares both catalogs and answers with its own advice).
 
 ## [0.0.14] - 2026-12-03
 

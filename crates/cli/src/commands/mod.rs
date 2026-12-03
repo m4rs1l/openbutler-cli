@@ -63,13 +63,23 @@ pub async fn ask_with(
 }
 
 /// Every `status` request is built here so it always carries the client
-/// version: the host compares it with its own build and composes the skew
-/// line for the answer - no status path can silently lose that.
+/// version and the actions this build knows: the host compares both with
+/// its own catalog and composes the answer (skew line and advice) - no
+/// status path can silently lose either fact.
 pub(crate) fn status_request(label: &str) -> DaemonRequest {
     let mut request = DaemonRequest::new(label.to_owned(), "status");
     request.payload.insert(
         "clientVersion".to_owned(),
         Value::String(env!("CARGO_PKG_VERSION").to_owned()),
+    );
+    request.payload.insert(
+        "actions".to_owned(),
+        Value::Array(
+            openbutler_protocol::ACTIONS
+                .iter()
+                .map(|action| Value::String(action.name.to_owned()))
+                .collect(),
+        ),
     );
     request
 }
@@ -92,9 +102,10 @@ pub(crate) async fn call_request(
 mod tests {
     use super::*;
 
-    /// Every status request states the client version - the host needs it
-    /// to compose the skew line, and a silently missing field would hide
-    /// a version mismatch from the operator.
+    /// Every status request states the client version and this build's
+    /// action list - the host needs both to compose the skew line and the
+    /// compatibility advice, and a silently missing field would hide a
+    /// mismatch from the operator.
     #[test]
     fn every_status_request_states_the_client_version() {
         let request = status_request("status-after-connect");
@@ -103,6 +114,15 @@ mod tests {
             request.payload.get("clientVersion"),
             Some(&Value::String(env!("CARGO_PKG_VERSION").to_owned())),
             "the client version travels with every status request"
+        );
+        assert_eq!(
+            request
+                .payload
+                .get("actions")
+                .and_then(Value::as_array)
+                .map(|names| names.len()),
+            Some(openbutler_protocol::ACTIONS.len()),
+            "the client's own catalog travels with every status request"
         );
     }
 
