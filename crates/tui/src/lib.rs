@@ -2692,15 +2692,15 @@ mod tests {
             Change::Head(Head {
                 id: "ses-1".to_owned(),
                 title: "cpu disk ram".to_owned(),
-                model: "gpt-4o".to_owned(),
-                provider: "openai".to_owned(),
+                model: "test-model".to_owned(),
+                provider: "mock".to_owned(),
                 reasoning: Some("medium".to_owned()),
                 context_tokens: Some(12_400),
                 context_window: Some(200_000),
             }),
         );
         let text = screen(&app);
-        assert!(text.contains("gpt-4o · medium"), "{text}");
+        assert!(text.contains("test-model · medium"), "{text}");
         assert!(text.contains("%6 (12.4k)"), "{text}");
     }
 
@@ -3074,8 +3074,8 @@ mod tests {
             Change::Head(Head {
                 id: "ses-1".to_owned(),
                 title: "cpu disk ram".to_owned(),
-                model: "gpt-4o".to_owned(),
-                provider: "openai".to_owned(),
+                model: "test-model".to_owned(),
+                provider: "mock".to_owned(),
                 reasoning: Some("medium".to_owned()),
                 context_tokens: Some(12_400),
                 context_window: Some(200_000),
@@ -3302,8 +3302,8 @@ mod tests {
             Change::Head(Head {
                 id: "ses-TEST12345".to_owned(),
                 title: "cpu disk ram".to_owned(),
-                model: "gpt-4o".to_owned(),
-                provider: "openai".to_owned(),
+                model: "test-model".to_owned(),
+                provider: "mock".to_owned(),
                 reasoning: Some("medium".to_owned()),
                 context_tokens: Some(12_400),
                 context_window: Some(200_000),
@@ -3380,7 +3380,7 @@ mod tests {
                 SavedSession {
                     id: "ses-1".to_owned(),
                     title: "quantum computing subtitles".to_owned(),
-                    model: "gpt-4o".to_owned(),
+                    model: "test-model".to_owned(),
                     preview: "found 3 matches".to_owned(),
                     updated_at: "2026-11-30T07:00:00.000Z".to_owned(),
                     running: false,
@@ -3388,7 +3388,7 @@ mod tests {
                 SavedSession {
                     id: "ses-2".to_owned(),
                     title: "cpu disk ram".to_owned(),
-                    model: "gpt-4o".to_owned(),
+                    model: "test-model".to_owned(),
                     preview: String::new(),
                     updated_at: "2026-11-29T20:00:00.000Z".to_owned(),
                     running: true,
@@ -3407,7 +3407,7 @@ mod tests {
             SavedSession {
                 id: "ses-1".to_owned(),
                 title: "quantum computing subtitles".to_owned(),
-                model: "gpt-4o".to_owned(),
+                model: "test-model".to_owned(),
                 preview: "found 3 matches".to_owned(),
                 updated_at: "2026-11-30T07:00:00.000Z".to_owned(),
                 running: false,
@@ -3415,7 +3415,7 @@ mod tests {
             SavedSession {
                 id: "ses-2".to_owned(),
                 title: "cpu disk ram".to_owned(),
-                model: "gpt-4o".to_owned(),
+                model: "test-model".to_owned(),
                 preview: String::new(),
                 updated_at: "2026-11-29T20:00:00.000Z".to_owned(),
                 running: true,
@@ -3769,8 +3769,8 @@ mod tests {
             Change::Head(Head {
                 id: "ses-1".to_owned(),
                 title: "New session".to_owned(),
-                model: "gpt-4o".to_owned(),
-                provider: "openai".to_owned(),
+                model: "test-model".to_owned(),
+                provider: "mock".to_owned(),
                 reasoning: Some("medium".to_owned()),
                 context_tokens: Some(12_400),
                 context_window: Some(200_000),

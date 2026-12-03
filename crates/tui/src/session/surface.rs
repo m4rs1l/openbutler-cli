@@ -413,7 +413,7 @@ mod tests {
     /// The wire shape these tests pin. Hard-coded on purpose: if the protocol
     /// bumps its version or renames a field, these tests must fail and force a
     /// review, not silently follow along.
-    const RUNTIME: &str = r#"{"workspaceRoot":"/tmp/workspace","modelName":"gpt-4o",
+    const RUNTIME: &str = r#"{"workspaceRoot":"/tmp/workspace","modelName":"test-model",
         "providerId":"mock","modelId":"test-model","contextWindowTokens":null,
         "supportsVision":false,"reasoningVariants":[],"reasoningMetadataSource":null,
         "reasoningSupport":"available","reasoningDefault":"","reasoningPreference":"",
@@ -473,7 +473,7 @@ mod tests {
             Change::Head(head) => {
                 assert_eq!(head.id, "ses-1");
                 assert_eq!(head.title, "cpu check");
-                assert_eq!(head.model, "gpt-4o");
+                assert_eq!(head.model, "test-model");
             }
             other => panic!("the first change names the session, got {other:?}"),
         }
