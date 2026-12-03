@@ -8,6 +8,7 @@
 // other.
 pub use openbutler_client as client;
 pub use openbutler_client::remote;
+pub mod catalog;
 pub mod commands;
 pub mod data_dir;
 pub mod settings;

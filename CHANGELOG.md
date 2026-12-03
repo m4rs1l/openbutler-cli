@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Compatibility is decided from facts, never from version numbers:
+  `status` fetches the host's declared action catalog on the same
+  connection and names the actions this build does not know ("daemon
+  declares N action(s) this build does not know: ..."). The skew line
+  stays informational (the daemon sends both builds), and
+  `require_declared` consults the fresh host catalog before the pinned
+  one, so a stale pin no longer refuses an action the host declares -
+  with no cache the pin still decides (offline help keeps working).
+  Unknown-action refusals now read "Unknown action: <name>.".
+
 ## [0.0.13] - 2026-12-03
 
 ### Added

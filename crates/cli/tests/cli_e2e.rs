@@ -101,8 +101,16 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     let server = options.create(&name).unwrap();
     tokio::spawn(async move {
         let mut server = server;
-        server.connect().await.unwrap();
-        frame_loop(&mut server, responder).await;
+        // One serve, many dials: a command path may open a second
+        // connection (status refreshes the host catalog on its own).
+        loop {
+            if let Err(error) = server.connect().await {
+                eprintln!("SERVE connect error: {error}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                continue;
+            }
+            frame_loop(&mut server, responder.clone()).await;
+        }
     })
 }
 
@@ -119,8 +127,10 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     };
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        frame_loop(&mut stream, responder).await;
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            frame_loop(&mut stream, responder.clone()).await;
+        }
     })
 }
 
@@ -157,27 +167,31 @@ fn success(request: &DaemonRequest, result: serde_json::Value) -> DaemonResponse
 #[tokio::test]
 async fn status_renders_the_host_report_line_by_line() {
     let dir = unique_dir("status");
-    let responder: Responder = Arc::new(|request| {
-        assert_eq!(request.action, "status");
-        let status = DaemonStatus {
-            capabilities: Vec::new(),
-            pid: 4242,
-            started_at: "2026-11-22T01:02:03Z".to_owned(),
-            connected_clients: 1,
-            schedules: Some(4),
-            unresponsive: None,
-            entry: Some("dist/index.js".to_owned()),
-            build_id: Some(None),
-            lines: vec![
-                openbutler_protocol::ScreenLine::plain("pid:           4242"),
-                openbutler_protocol::ScreenLine::plain("started:       2026-11-22T01:02:03Z"),
-                openbutler_protocol::ScreenLine::plain("clients:       1"),
-                openbutler_protocol::ScreenLine::plain("schedules:     4"),
-                openbutler_protocol::ScreenLine::plain("entry:         dist/index.js"),
-                openbutler_protocol::ScreenLine::plain("build:         source"),
-            ],
-        };
-        success(request, serde_json::to_value(&status).unwrap())
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "status" => {
+            let status = DaemonStatus {
+                capabilities: Vec::new(),
+                pid: 4242,
+                started_at: "2026-11-22T01:02:03Z".to_owned(),
+                connected_clients: 1,
+                schedules: Some(4),
+                unresponsive: None,
+                entry: Some("dist/index.js".to_owned()),
+                build_id: Some(None),
+                lines: vec![
+                    openbutler_protocol::ScreenLine::plain("pid:           4242"),
+                    openbutler_protocol::ScreenLine::plain("started:       2026-11-22T01:02:03Z"),
+                    openbutler_protocol::ScreenLine::plain("clients:       1"),
+                    openbutler_protocol::ScreenLine::plain("schedules:     4"),
+                    openbutler_protocol::ScreenLine::plain("entry:         dist/index.js"),
+                    openbutler_protocol::ScreenLine::plain("build:         source"),
+                ],
+            };
+            success(request, serde_json::to_value(&status).unwrap())
+        }
+        // The status path refreshes the host catalog for the parity line.
+        "about.report" => success(request, json!({ "actions": [] })),
+        other => panic!("unexpected action: {other}"),
     });
     let _server = serve(&dir, responder);
 
@@ -192,6 +206,55 @@ async fn status_renders_the_host_report_line_by_line() {
          schedules:     4\n\
          entry:         dist/index.js\n\
          build:         source"
+    );
+}
+
+/// Compatibility from facts: when the host declares actions this build
+/// does not know, the status screen names them - version numbers alone
+/// never decide (the versions may differ and still speak one contract).
+#[tokio::test]
+async fn status_names_the_actions_this_build_does_not_know() {
+    let dir = unique_dir("status-parity");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "status" => {
+            let status = DaemonStatus {
+                capabilities: Vec::new(),
+                pid: 4242,
+                started_at: "2026-11-22T01:02:03Z".to_owned(),
+                connected_clients: 1,
+                schedules: None,
+                unresponsive: None,
+                entry: None,
+                build_id: Some(None),
+                lines: vec![openbutler_protocol::ScreenLine::plain(
+                    "build:         source",
+                )],
+            };
+            success(request, serde_json::to_value(&status).unwrap())
+        }
+        "about.report" => success(
+            request,
+            json!({
+                "actions": [
+                    { "action": "session.search", "capability": "sessions.read" },
+                    { "action": "host.only.action", "capability": "host.manage" }
+                ]
+            }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(Command::Status { json: false }, &dir)
+        .await
+        .unwrap();
+    assert!(
+        text.contains("daemon declares 1 action(s) this build does not know: host.only.action"),
+        "the one unfamiliar action is named: {text:?}"
+    );
+    assert!(
+        !text.contains("session.search"),
+        "actions this build knows stay silent: {text:?}"
     );
 }
 
