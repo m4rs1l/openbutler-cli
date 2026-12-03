@@ -101,16 +101,8 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     let server = options.create(&name).unwrap();
     tokio::spawn(async move {
         let mut server = server;
-        // One serve, many dials: a command path may open a second
-        // connection (status refreshes the host catalog on its own).
-        loop {
-            if let Err(error) = server.connect().await {
-                eprintln!("SERVE connect error: {error}");
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                continue;
-            }
-            frame_loop(&mut server, responder.clone()).await;
-        }
+        server.connect().await.unwrap();
+        frame_loop(&mut server, responder).await;
     })
 }
 
@@ -127,10 +119,8 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     };
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     tokio::spawn(async move {
-        loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            frame_loop(&mut stream, responder.clone()).await;
-        }
+        let (mut stream, _) = listener.accept().await.unwrap();
+        frame_loop(&mut stream, responder).await;
     })
 }
 
