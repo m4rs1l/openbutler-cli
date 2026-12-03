@@ -1150,7 +1150,7 @@ impl Board {
                 .map(String::as_str)
                 // `Search "…" · 9 matches · relaxed · 3 ms`
                 .filter(|line| !line.starts_with("Search \""))
-                // `searched cpu, usage`
+                // `searched disk, free`
                 .filter(|line| !line.starts_with("searched "))
                 .collect();
             if rows.is_empty() {
@@ -3815,7 +3815,7 @@ mod tests {
                 },
             },
         );
-        for delta in [" world", ", hello", "?"] {
+        for delta in [" world", ", how are you", "?"] {
             board.apply(
                 &app,
                 Change::AppendText {
@@ -3897,7 +3897,14 @@ mod tests {
             },
         );
         let words = [
-            "First", " line", " ends", " here.", " Second", " line", " arrives", " next.",
+            "First",
+            " sentence",
+            " ends",
+            " here.",
+            " Second",
+            " sentence",
+            " follows",
+            ".",
         ];
         for word in words {
             board.apply(
@@ -3916,7 +3923,7 @@ mod tests {
         }
         let text = screen(&app);
         assert!(
-            text.contains("gelir."),
+            text.contains("follows."),
             "the finished answer is whole: {text}"
         );
     }

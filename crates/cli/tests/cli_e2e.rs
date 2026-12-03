@@ -907,7 +907,7 @@ async fn a_run_prints_an_appended_answer_row_and_its_continuation() {
                     }))
                     .unwrap(),
                     serde_json::from_value(
-                        json!({ "kind": "assistant", "at": 3, "turnId": "t", "text": "Mer" }),
+                        json!({ "kind": "assistant", "at": 3, "turnId": "t", "text": "after" }),
                     )
                     .unwrap(),
                 ]),
@@ -3138,9 +3138,9 @@ async fn sessions_search_json_prints_the_raw_answer() {
             json!({
                 "matches": [{
                     "sessionId": "ses-DEADBEEF1",
-                    "entry": 1246,
+                    "entry": 12,
                     "kind": "user",
-                    "snippet": "…[black] [mirror]…",
+                    "snippet": "…[quantum] [computing]…",
                     "score": 8.31,
                     "tier": "phrase",
                     "title": "Quantum notes",
