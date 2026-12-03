@@ -45,6 +45,9 @@ pub struct Args {
     pub limit: u32,
     /// `--follow`: keep printing new records until interrupted.
     pub follow: bool,
+    /// `--oldest`: ask for the oldest matches first (the default is
+    /// newest first).
+    pub oldest: bool,
 }
 
 /// Runs one query (or one level change) and renders the host's answer.
@@ -101,7 +104,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
     }
 }
 
-/// The query payload: `limit` always, every filter that was set.
+/// The query payload: `limit` always, every filter that was set, and the
+/// order only when it differs from the host's newest-first default.
 fn query_fields(args: &Args) -> Vec<(&'static str, Value)> {
     let mut fields: Vec<(&'static str, Value)> = vec![("limit", json!(args.limit))];
     for (name, value) in [
@@ -116,6 +120,9 @@ fn query_fields(args: &Args) -> Vec<(&'static str, Value)> {
         if let Some(text) = value {
             fields.push((name, json!(text)));
         }
+    }
+    if args.oldest {
+        fields.push(("order", json!("oldest")));
     }
     fields
 }
@@ -144,4 +151,46 @@ fn render(result: &Value, seen: &mut HashSet<String>) -> Result<String, CliError
         out.push('\n');
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> Args {
+        Args {
+            set_level: None,
+            level: None,
+            event: None,
+            session: None,
+            code: None,
+            category: None,
+            since: None,
+            until: None,
+            limit: 20,
+            follow: false,
+            oldest: false,
+        }
+    }
+
+    /// The default query states only its limit and filters: the order is
+    /// the host's decision (newest first) unless the flag asks otherwise.
+    #[test]
+    fn the_default_query_leaves_the_order_to_the_host() {
+        let fields = query_fields(&args());
+        assert!(
+            !fields.iter().any(|(name, _)| *name == "order"),
+            "no order field by default: {fields:?}"
+        );
+    }
+
+    #[test]
+    fn oldest_sends_its_order() {
+        let mut requested = args();
+        requested.oldest = true;
+        assert!(
+            query_fields(&requested).contains(&("order", json!("oldest"))),
+            "order: oldest travels"
+        );
+    }
 }

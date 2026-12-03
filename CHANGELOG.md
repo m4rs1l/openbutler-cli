@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `openbutler log --oldest` and `openbutler audit --oldest` ask for the
+  oldest matches first; the default stays the host's newest-first
+  answer, and the flag rides as the payload's `order` field.
+
 ## [0.0.14] - 2026-12-03
 
 ### Changed

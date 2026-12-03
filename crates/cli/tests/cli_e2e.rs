@@ -3458,6 +3458,7 @@ async fn log_prints_the_hosts_records_as_jsonl_and_sends_the_filters() {
             until: None,
             limit: 20,
             follow: false,
+            oldest: false,
         },
         &dir,
     )
@@ -3507,6 +3508,7 @@ async fn log_set_level_prints_the_hosts_snapshot_and_its_payload() {
             until: None,
             limit: 20,
             follow: false,
+            oldest: false,
         },
         &dir,
     )
@@ -3577,6 +3579,7 @@ async fn log_follow_polls_until_the_host_goes_away() {
             until: None,
             limit: 20,
             follow: true,
+            oldest: false,
         },
         &dir,
     )
@@ -3633,6 +3636,7 @@ async fn audit_prints_jsonl_and_maps_action_to_the_event_filter() {
             since: None,
             until: None,
             limit: 20,
+            oldest: false,
         },
         &dir,
     )
@@ -3678,6 +3682,7 @@ async fn audit_refusals_surface_as_the_hosts_sentence() {
             since: None,
             until: None,
             limit: 0,
+            oldest: false,
         },
         &dir,
     )

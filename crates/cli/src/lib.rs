@@ -182,7 +182,7 @@ pub enum Command {
         #[arg(
             long,
             value_name = "LEVEL",
-            conflicts_with_all = ["level", "follow", "limit", "code", "since", "until", "event", "session"]
+            conflicts_with_all = ["level", "follow", "limit", "code", "since", "until", "event", "session", "oldest"]
         )]
         set_level: Option<String>,
         /// Only records of this level (error | warn | info | debug | trace).
@@ -213,6 +213,9 @@ pub enum Command {
         /// Keep printing new records until interrupted.
         #[arg(long)]
         follow: bool,
+        /// Print the oldest matches first (the default is newest first).
+        #[arg(long)]
+        oldest: bool,
     },
     /// Read the audit chain (append-only evidence of who did what).
     Audit {
@@ -234,6 +237,9 @@ pub enum Command {
         /// How many records to show (the newest first; default 20).
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
         limit: u32,
+        /// Print the oldest matches first (the default is newest first).
+        #[arg(long)]
+        oldest: bool,
     },
     /// The notification inbox: list what the host has, or mark it read.
     Notifications {
@@ -538,6 +544,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             until,
             limit,
             follow,
+            oldest,
         } => {
             commands::log::run(
                 data_dir,
@@ -552,6 +559,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     until,
                     limit,
                     follow,
+                    oldest,
                 },
             )
             .await
@@ -563,6 +571,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             since,
             until,
             limit,
+            oldest,
         } => {
             commands::audit::run(
                 data_dir,
@@ -573,6 +582,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     since,
                     until,
                     limit,
+                    oldest,
                 },
             )
             .await
@@ -1005,6 +1015,7 @@ mod install_tests {
             Some(Command::Log {
                 limit: 20,
                 follow: false,
+                oldest: false,
                 set_level: None,
                 level: None,
                 event: None,
@@ -1049,10 +1060,23 @@ mod install_tests {
     }
 
     #[test]
+    fn oldest_flips_the_order_flag_on_both_commands() {
+        match parse(&["openbutler", "log", "--oldest"]).command {
+            Some(Command::Log { oldest: true, .. }) => {}
+            _ => panic!("log --oldest must parse"),
+        }
+        match parse(&["openbutler", "audit", "--oldest"]).command {
+            Some(Command::Audit { oldest: true, .. }) => {}
+            _ => panic!("audit --oldest must parse"),
+        }
+    }
+
+    #[test]
     fn audit_defaults_to_twenty_and_carries_its_filters() {
         match parse(&["openbutler", "audit"]).command {
             Some(Command::Audit {
                 limit: 20,
+                oldest: false,
                 action: None,
                 actor: None,
                 result: None,
