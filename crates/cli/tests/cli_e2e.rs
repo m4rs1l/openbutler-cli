@@ -184,7 +184,12 @@ fn serve_restarts(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<(
         for _ in 0..2 {
             let listener = match pending.take() {
                 Some(listener) => listener,
-                None => tokio::net::UnixListener::bind(&path).unwrap(),
+                None => {
+                    // A dropped listener leaves its socket file behind:
+                    // clear it before the revival bind.
+                    let _ = std::fs::remove_file(&path);
+                    tokio::net::UnixListener::bind(&path).unwrap()
+                }
             };
             let (mut stream, _) = listener.accept().await.unwrap();
             frame_loop(&mut stream, responder.clone()).await;
