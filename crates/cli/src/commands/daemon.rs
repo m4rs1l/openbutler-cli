@@ -55,6 +55,9 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     let mut client = match crate::client::Client::connect(&data_dir).await {
         Ok(client) => client,
         Err(ClientError::Unreachable { .. }) => {
+            if registered {
+                return control_plane_stop(&data_dir).await;
+            }
             return Ok("Background host is not running.".to_owned());
         }
         Err(error) => return Err(CliError::Client(error)),
@@ -109,10 +112,7 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
         }
         Err(ClientError::Unreachable { .. }) => {
             if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
-                return Ok(
-                    "The registered host is not answering; it is started by its own supervisor on its machine."
-                        .to_owned(),
-                );
+                return control_plane_restart(&data_dir).await;
             }
             let exe = resolve_daemon_exe()?;
             let started = start_status(&data_dir, &exe, None, false).await?;
@@ -120,6 +120,52 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
         }
         Err(error) => Err(CliError::Client(error)),
     }
+}
+
+/// The dead-host door: the control plane one port above the host's own
+/// port answers while the host itself is down.
+/// A plane that is also unreachable is reported truthfully - neither
+/// door exists, so nobody is pretending a supervisor is on duty.
+async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
+    let mut plane = match crate::client::Client::connect_control_plane(data_dir).await {
+        Ok(plane) => plane,
+        Err(error) => {
+            return Err(CliError::Stop(format!(
+                "The host is not answering and its control plane is unreachable ({error})."
+            )));
+        }
+    };
+    let answer = call_on(&mut plane, "restart", None).await?;
+    Ok(plane_sentence(&answer))
+}
+
+/// The stop path through the same door: the plane reports a down host
+/// with the ordinary sentence and stops a live one with its own.
+async fn control_plane_stop(data_dir: &Path) -> Result<String, CliError> {
+    let Ok(mut plane) = crate::client::Client::connect_control_plane(data_dir).await else {
+        return Ok("Background host is not running.".to_owned());
+    };
+    let status = match call_on(&mut plane, "status", None).await {
+        Ok(status) => status,
+        Err(_) => return Ok("Background host is not running.".to_owned()),
+    };
+    if status["running"] != serde_json::Value::Bool(true) {
+        return Ok("Background host is not running.".to_owned());
+    }
+    let answer = call_on(&mut plane, "stop", None).await?;
+    Ok(plane_sentence(&answer))
+}
+
+/// What the control plane answered, in the client's own lifecycle words
+/// when the plane carried a pid back.
+fn plane_sentence(answer: &serde_json::Value) -> String {
+    if let Some(pid) = answer["pid"].as_u64() {
+        return render_restarted(pid as u32);
+    }
+    answer["sentence"]
+        .as_str()
+        .unwrap_or("The host restarted.")
+        .to_owned()
 }
 
 /// The recycle flow for a host that answers: one connection carries the
@@ -856,5 +902,26 @@ mod stop_sentence_tests {
             stop_sentence(true, "100.64.0.5:45280"),
             "Stopped the host on 100.64.0.5:45280."
         );
+    }
+}
+
+#[cfg(test)]
+mod plane_sentence_tests {
+    use super::plane_sentence;
+    use serde_json::json;
+
+    /// A pid from the plane renders in the client's own lifecycle words;
+    /// a sentence without one is passed through.
+    #[test]
+    fn the_control_plane_answer_renders_in_client_words() {
+        assert_eq!(
+            plane_sentence(&json!({ "pid": 4242, "sentence": "ignored" })),
+            "Background host restarted (pid 4242).\nOpen sessions reconnect automatically."
+        );
+        assert_eq!(
+            plane_sentence(&json!({ "sentence": "The host is not running." })),
+            "The host is not running."
+        );
+        assert_eq!(plane_sentence(&json!({})), "The host restarted.");
     }
 }

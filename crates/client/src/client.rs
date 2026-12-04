@@ -195,6 +195,19 @@ impl Client {
         }
     }
 
+    /// Dials the control plane one port above the stored backend: it
+    /// answers while the host itself is down, which is why it exists.
+    /// Without a registered backend there is no remote plane to find.
+    pub async fn connect_control_plane(data_dir: &Path) -> Result<Self, ClientError> {
+        let stored = crate::remote::load(data_dir)
+            .map_err(ClientError::Backend)?
+            .ok_or_else(|| ClientError::Backend("There is no registered host.".to_owned()))?;
+        let address = control_plane_address(&address_of(&stored.target));
+        let mut client = Self::dial_remote(&address, data_dir).await?;
+        client.authenticate(&stored.session.token).await?;
+        Ok(client)
+    }
+
     /// Dials the local endpoint, skipping the stored backend. Host
     /// management (`daemon start|stop|restart|run`) uses this: those verbs
     /// are about this machine's process, never the remote one.
@@ -429,6 +442,19 @@ pub fn address_of(target: &BackendTarget) -> String {
     format!("{}:{}", target.host, target.port)
 }
 
+/// The control plane sits one port above the host's own door:
+/// `host:45280` -> `host:45281`. An unparsable endpoint is returned
+/// unchanged - the dial refusal carries the truth then.
+pub fn control_plane_address(door: &str) -> String {
+    let Some((host, port)) = door.rsplit_once(':') else {
+        return door.to_owned();
+    };
+    match port.parse::<u16>() {
+        Ok(number) => format!("{host}:{}", number.saturating_add(1)),
+        Err(_) => door.to_owned(),
+    }
+}
+
 /// Parses `host:port` the way the client needs it: a non-empty host, a port in
 /// 1-65535. The host may be a name or a literal; the daemon's own listen rule
 /// (tailnet or loopback) is the server's business, not the client's.
@@ -476,6 +502,20 @@ mod tests {
         assert_eq!(request_timeout_ms("attach"), ATTACH_REQUEST_TIMEOUT_MS);
         assert_eq!(request_timeout_ms("session.load"), HOST_LOAD_DEADLINE_MS);
         assert_eq!(request_timeout_ms("status"), REQUEST_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn the_control_plane_sits_one_port_above_the_host() {
+        assert_eq!(
+            control_plane_address("100.64.0.5:45280"),
+            "100.64.0.5:45281"
+        );
+        assert_eq!(
+            control_plane_address("openbutler.example:45280"),
+            "openbutler.example:45281"
+        );
+        // A malformed endpoint passes through to the dial refusal.
+        assert_eq!(control_plane_address("not-an-endpoint"), "not-an-endpoint");
     }
 
     #[test]
