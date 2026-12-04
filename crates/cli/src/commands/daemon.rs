@@ -805,12 +805,12 @@ pub async fn update(data_dir: &Path) -> Result<String, CliError> {
     sentence_of(result, "daemon.update")
 }
 
-/// The host must answer this one: when the pipe is quiet the host is down,
-/// so it is started and the action is asked of the running host.
+/// The host must answer this one: the connection rule decides first - a
+/// registered host that is down is reported (never started over), an
+/// unregistered machine's host is brought up, and a local-only verb keeps
+/// its on-this-machine refusal.
 async fn ask_live(data_dir: &Path, action: &str) -> Result<serde_json::Value, CliError> {
-    if status(data_dir).await.is_err() {
-        start(data_dir, None, false).await?;
-    }
+    let _ = crate::commands::target::connect_for(data_dir, action).await?;
     commands::ask(data_dir, action).await
 }
 

@@ -3377,8 +3377,46 @@ async fn backup_targets_the_stored_backend() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The fixture answer `notifications.list` / `notifications.mark-read`
-/// returns plus a record of the request payloads it saw.
+/// `daemon update` follows the same rule the whole surface follows now:
+/// a registered host that is down is reported truthfully - the verb never
+/// starts a local host to cover for it (the copy `ask_live` used to keep).
+#[tokio::test]
+async fn daemon_update_on_a_down_registered_host_reports_it() {
+    let dir = unique_dir("update-down-host");
+    let target = openbutler_protocol::BackendTarget::new(
+        "127.0.0.1",
+        1,
+        "owner",
+        "cli-test",
+        "2026-12-01T00:00:00Z",
+    );
+    let session = openbutler_cli::client::remote::StoredSession {
+        session_id: "ses-TEST".to_owned(),
+        token: "obt_test".to_owned(),
+        expires_at: "2099-01-01T00:00:00Z".to_owned(),
+    };
+    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+
+    let error = execute(
+        Command::Daemon {
+            command: Some(DaemonCommand::Update),
+        },
+        &dir,
+    )
+    .await
+    .expect_err("nothing listens on 127.0.0.1:1");
+    let text = error.to_string();
+    assert!(
+        text.contains("is not answering"),
+        "the truth about the registered host: {text}"
+    );
+    assert!(
+        !text.contains("Drop the registration"),
+        "no local-host story: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
 fn notifications_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let seen_in = std::sync::Arc::clone(&seen);
