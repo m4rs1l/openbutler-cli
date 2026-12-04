@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19] - 2026-12-04
+
+### Fixed
+
+- `daemon update` asks the connection rule like every other verb: a
+  registered host that is down is reported truthfully instead of the
+  registration story, because `ask_live` kept its own copy of
+  registered-or-start.
+
 ## [0.0.18] - 2026-12-04
 
 ### Fixed
