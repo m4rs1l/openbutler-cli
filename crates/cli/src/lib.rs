@@ -337,7 +337,7 @@ pub enum Command {
     },
     /// Sign in to a host, or forget the saved connection.
     Connect {
-        /// The host and port, e.g. 100.64.0.5:45280.
+        /// The host and port, e.g. 100.64.0.5:8317 (the pinned default door).
         target: Option<String>,
         /// The account username.
         username: Option<String>,

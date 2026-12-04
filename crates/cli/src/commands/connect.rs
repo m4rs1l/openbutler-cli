@@ -93,10 +93,10 @@ pub async fn run_with_source(
     }
 
     let Some(target) = target else {
-        return Err(CliError::Answer(
-            "connect needs a host and port, e.g. openbutler connect 100.64.0.5:45280 <username>"
-                .to_owned(),
-        ));
+        return Err(CliError::Answer(format!(
+            "connect needs a host and port, e.g. openbutler connect 100.64.0.5:{} <username>",
+            openbutler_protocol::DEFAULT_LISTEN_PORT
+        )));
     };
     let Some(username) = username else {
         return Err(CliError::Answer(

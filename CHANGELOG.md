@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - When a registered host does not answer, `stop` and `restart` now ask
-  the control plane one port above the host's own door instead of
-  giving up: a dead host is restarted through the API that outlives it,
-  and the plain not-running sentences stay byte-stable.
+  the control plane at its pinned default instead of giving up: the
+  restart travels the catalog-declared `stop` with `restart: true`, a
+  stopped host is reported in the plane's own words, and the plain
+  not-running sentences stay byte-stable.
 
 ## [0.0.16] - 2026-12-04
 

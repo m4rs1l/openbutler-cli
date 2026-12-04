@@ -122,10 +122,10 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
     }
 }
 
-/// The dead-host door: the control plane one port above the host's own
-/// port answers while the host itself is down.
-/// A plane that is also unreachable is reported truthfully - neither
-/// door exists, so nobody is pretending a supervisor is on duty.
+/// The dead-host door: the control plane at its pinned default answers
+/// while the host itself is down. `stop` with `restart: true` is the
+/// same wire rule the host's own stop arm follows - the plane stops and
+/// starts the host, then hands the pid back.
 async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
     let mut plane = match crate::client::Client::connect_control_plane(data_dir).await {
         Ok(plane) => plane,
@@ -135,12 +135,18 @@ async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
             )));
         }
     };
-    let answer = call_on(&mut plane, "restart", None).await?;
+    let answer = call_on(
+        &mut plane,
+        "stop",
+        Some(("restart", serde_json::Value::Bool(true))),
+    )
+    .await?;
     Ok(plane_sentence(&answer))
 }
 
 /// The stop path through the same door: the plane reports a down host
-/// with the ordinary sentence and stops a live one with its own.
+/// with the ordinary sentence and a stopped host with its own - in its
+/// own words, never the restart renderer's.
 async fn control_plane_stop(data_dir: &Path) -> Result<String, CliError> {
     let Ok(mut plane) = crate::client::Client::connect_control_plane(data_dir).await else {
         return Ok("Background host is not running.".to_owned());
@@ -153,7 +159,10 @@ async fn control_plane_stop(data_dir: &Path) -> Result<String, CliError> {
         return Ok("Background host is not running.".to_owned());
     }
     let answer = call_on(&mut plane, "stop", None).await?;
-    Ok(plane_sentence(&answer))
+    Ok(answer["sentence"]
+        .as_str()
+        .unwrap_or("The host stopped.")
+        .to_owned())
 }
 
 /// What the control plane answered, in the client's own lifecycle words
@@ -899,8 +908,14 @@ mod stop_sentence_tests {
             "Background host stopped."
         );
         assert_eq!(
-            stop_sentence(true, "100.64.0.5:45280"),
-            "Stopped the host on 100.64.0.5:45280."
+            stop_sentence(
+                true,
+                &format!("100.64.0.5:{}", openbutler_protocol::DEFAULT_LISTEN_PORT)
+            ),
+            format!(
+                "Stopped the host on 100.64.0.5:{}.",
+                openbutler_protocol::DEFAULT_LISTEN_PORT
+            )
         );
     }
 }

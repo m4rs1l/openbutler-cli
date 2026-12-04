@@ -195,14 +195,15 @@ impl Client {
         }
     }
 
-    /// Dials the control plane one port above the stored backend: it
-    /// answers while the host itself is down, which is why it exists.
-    /// Without a registered backend there is no remote plane to find.
+    /// Dials the control plane at its one pinned default beside the
+    /// stored backend's host: the plane does not move with the door's
+    /// own port - it is a product default from the protocol. Without a
+    /// registered backend there is no remote plane to find.
     pub async fn connect_control_plane(data_dir: &Path) -> Result<Self, ClientError> {
         let stored = crate::remote::load(data_dir)
             .map_err(ClientError::Backend)?
             .ok_or_else(|| ClientError::Backend("There is no registered host.".to_owned()))?;
-        let address = control_plane_address(&address_of(&stored.target));
+        let address = control_plane_address(&stored.target);
         let mut client = Self::dial_remote(&address, data_dir).await?;
         client.authenticate(&stored.session.token).await?;
         Ok(client)
@@ -442,17 +443,15 @@ pub fn address_of(target: &BackendTarget) -> String {
     format!("{}:{}", target.host, target.port)
 }
 
-/// The control plane sits one port above the host's own door:
-/// `host:45280` -> `host:45281`. An unparsable endpoint is returned
-/// unchanged - the dial refusal carries the truth then.
-pub fn control_plane_address(door: &str) -> String {
-    let Some((host, port)) = door.rsplit_once(':') else {
-        return door.to_owned();
-    };
-    match port.parse::<u16>() {
-        Ok(number) => format!("{host}:{}", number.saturating_add(1)),
-        Err(_) => door.to_owned(),
-    }
+/// The control plane's address: the stored backend's host plus the one
+/// pinned default from the protocol. The door's own port never derives
+/// it - a host on any port keeps the same plane address.
+pub fn control_plane_address(target: &BackendTarget) -> String {
+    format!(
+        "{}:{}",
+        target.host,
+        openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT
+    )
 }
 
 /// Parses `host:port` the way the client needs it: a non-empty host, a port in
@@ -505,17 +504,21 @@ mod tests {
     }
 
     #[test]
-    fn the_control_plane_sits_one_port_above_the_host() {
-        assert_eq!(
-            control_plane_address("100.64.0.5:45280"),
-            "100.64.0.5:45281"
+    fn the_control_plane_keeps_the_hosts_host_on_the_pinned_default() {
+        let target = openbutler_protocol::BackendTarget::new(
+            "100.64.0.5".to_owned(),
+            50_000,
+            "owner".to_owned(),
+            "laptop".to_owned(),
+            "2026-11-27T09:00:00.000Z".to_owned(),
         );
         assert_eq!(
-            control_plane_address("openbutler.example:45280"),
-            "openbutler.example:45281"
+            control_plane_address(&target),
+            format!(
+                "100.64.0.5:{}",
+                openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT
+            )
         );
-        // A malformed endpoint passes through to the dial refusal.
-        assert_eq!(control_plane_address("not-an-endpoint"), "not-an-endpoint");
     }
 
     #[test]
