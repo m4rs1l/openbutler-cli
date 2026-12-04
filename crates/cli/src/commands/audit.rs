@@ -39,13 +39,7 @@ pub struct Args {
 
 /// Runs one chain query and prints the host's records as JSONL.
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = match crate::client::Client::connect(data_dir).await {
-        Ok(client) => client,
-        Err(_) => {
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            crate::client::Client::connect(data_dir).await?
-        }
-    };
+    let mut client = crate::commands::target::connect_for(data_dir, "audit.query").await?;
     let fields = query_fields(&args);
     let result = crate::commands::daemon::call_fields(&mut client, "audit.query", fields).await?;
     let records = result

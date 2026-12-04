@@ -17,20 +17,9 @@ use crate::{CliError, ui};
 /// Runs one snapshot and renders the host's own screen; `--json` carries
 /// the raw report (`path`, `entries`, `bytes`, `database`) instead.
 pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
-    let has_remote = crate::remote::load(data_dir)
-        .map_err(CliError::Backend)?
-        .is_some();
-    let mut client = if has_remote {
-        crate::client::Client::connect(data_dir).await?
-    } else {
-        match crate::client::Client::connect_local(data_dir).await {
-            Ok(client) => client,
-            Err(_) => {
-                crate::commands::daemon::start(data_dir, None, false).await?;
-                crate::client::Client::connect_local(data_dir).await?
-            }
-        }
-    };
+    // `admin.backup` is a remote action; the connection rule decides the
+    // dial (registered backend, or this machine's host).
+    let mut client = crate::commands::target::connect_for(data_dir, "admin.backup").await?;
     let request = DaemonRequest::new("admin-backup", "admin.backup");
     let result = match client.call(&request).await? {
         DaemonResponse::Success { result, .. } => result,

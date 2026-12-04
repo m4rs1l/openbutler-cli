@@ -51,16 +51,10 @@ pub struct Args {
 }
 
 /// Runs one query (or one level change) and renders the host's answer.
-/// A quiet local pipe starts the host first: the log being read belongs
-/// to a daemon that should be running anyway.
+/// The connection rule decides where the log lives: the registered
+/// backend, or this machine's host (brought up when absent).
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = match crate::client::Client::connect(data_dir).await {
-        Ok(client) => client,
-        Err(_) => {
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            crate::client::Client::connect(data_dir).await?
-        }
-    };
+    let mut client = crate::commands::target::connect_for(data_dir, "logs.query").await?;
 
     if let Some(level) = args.set_level {
         let mut fields: Vec<(&str, Value)> = vec![("level", json!(level))];

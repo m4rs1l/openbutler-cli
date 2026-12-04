@@ -11,7 +11,6 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::client::Client;
 use crate::commands::connect::{SecretPrompt, TerminalPrompt};
 use crate::{CliError, commands};
 
@@ -65,13 +64,10 @@ pub enum Action {
 /// host first: account management belongs to a daemon that should be
 /// running anyway.
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = match Client::connect(data_dir).await {
-        Ok(client) => client,
-        Err(_) => {
-            commands::daemon::start(data_dir, None, false).await?;
-            Client::connect(data_dir).await?
-        }
-    };
+    // One rule for the whole verb family: every `user.*` action belongs
+    // to the backend (the protocol's exposure), so the connection dials
+    // the registered host and never starts one here.
+    let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
     match args.action {
         Action::List => {
             let result = commands::daemon::call_fields(&mut client, "user.list", vec![]).await?;

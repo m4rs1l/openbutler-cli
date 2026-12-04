@@ -23,6 +23,7 @@ pub mod sessions;
 pub mod setup;
 pub mod skills;
 pub mod status;
+pub mod target;
 pub mod usage;
 pub mod user;
 

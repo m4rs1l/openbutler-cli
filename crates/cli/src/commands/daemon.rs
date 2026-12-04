@@ -293,11 +293,7 @@ pub async fn start(
     // points at it - so a local spawn would start the wrong thing.
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
-        return Err(CliError::Start(
-            "This client has a host registered; that host is started on its own machine. \
-             Drop the registration with `openbutler connect --forget` to run a host here."
-                .to_owned(),
-        ));
+        return Err(crate::commands::target::registration_refusal());
     }
     let exe = resolve_daemon_exe()?;
     start_with(&data_dir, &exe, listen, no_listen).await

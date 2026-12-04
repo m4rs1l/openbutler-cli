@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Every command now asks one place where to go: `commands::target`
+  reads the protocol's own exposure table instead of each verb keeping
+  its own `if registered ... start` copy. The copies were the bug -
+  `user add`, `log`, `audit`, `notifications` and `backup` all tried to
+  start a local host when the registered remote host was merely not
+  answering; now a registered host that is down gets one truthful
+  sentence and nothing starts anywhere. The registration refusal itself
+  has one owner too.
+
 ## [0.0.17] - 2026-12-04
 
 ### Added

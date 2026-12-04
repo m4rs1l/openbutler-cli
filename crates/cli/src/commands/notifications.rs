@@ -38,16 +38,10 @@ pub enum Action {
 }
 
 /// Lists the inbox or marks it read, always through the host's actions.
-/// A quiet local pipe starts the host first: the inbox belongs to a
-/// daemon that should be running anyway.
+/// The connection rule decides where the inbox lives: the registered
+/// backend, or this machine's host (brought up when absent).
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = match crate::client::Client::connect(data_dir).await {
-        Ok(client) => client,
-        Err(_) => {
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            crate::client::Client::connect(data_dir).await?
-        }
-    };
+    let mut client = crate::commands::target::connect_for(data_dir, "notifications.list").await?;
 
     match args.action {
         Some(Action::Read { id, all }) => {
