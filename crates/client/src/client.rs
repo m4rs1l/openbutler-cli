@@ -37,10 +37,12 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// Nothing is listening where this data directory points.
-    #[error("cannot connect to the daemon at {endpoint} — is it running? (data dir: {data_dir})")]
+    #[error("{}", display_unreachable(.endpoint, .data_dir))]
     Unreachable {
         endpoint: String,
-        data_dir: String,
+        /// The local pipe's directory; `None` for a remote host, whose data
+        /// directory this client does not know.
+        data_dir: Option<String>,
         #[source]
         source: std::io::Error,
     },
@@ -77,6 +79,18 @@ pub enum ClientError {
     /// The TCP address could not be parsed into `host:port`.
     #[error("`{0}` is not a host and port, e.g. 100.64.0.5:45280")]
     Address(String),
+}
+
+/// The sentence for a refused connection. The data directory belongs only
+/// to a local pipe (it is where the door file lives); a remote endpoint is
+/// some other machine, and its directory is not this client's to name.
+fn display_unreachable(endpoint: &str, data_dir: &Option<String>) -> String {
+    match data_dir {
+        Some(directory) => format!(
+            "cannot connect to the daemon at {endpoint} — is it running? (data dir: {directory})"
+        ),
+        None => format!("cannot connect to the daemon at {endpoint} — is it running?"),
+    }
 }
 
 /// One stream per transport; both speak the same framed bytes.
@@ -197,7 +211,7 @@ impl Client {
         })?;
         let stream = connect.map_err(|source| ClientError::Unreachable {
             endpoint: endpoint.clone(),
-            data_dir: data_dir.display().to_string(),
+            data_dir: Some(data_dir.display().to_string()),
             source,
         })?;
         Ok(Self::with_transport(
@@ -218,12 +232,12 @@ impl Client {
         .await
         .map_err(|_| ClientError::Unreachable {
             endpoint: address.to_owned(),
-            data_dir: data_dir.display().to_string(),
+            data_dir: None,
             source: std::io::Error::new(std::io::ErrorKind::TimedOut, "the connection timed out"),
         })?
         .map_err(|error| ClientError::Unreachable {
             endpoint: address.to_owned(),
-            data_dir: data_dir.display().to_string(),
+            data_dir: None,
             source: std::io::Error::other(error.to_string()),
         })?;
         Ok(Self::with_transport(
@@ -462,5 +476,26 @@ mod tests {
         assert_eq!(request_timeout_ms("attach"), ATTACH_REQUEST_TIMEOUT_MS);
         assert_eq!(request_timeout_ms("session.load"), HOST_LOAD_DEADLINE_MS);
         assert_eq!(request_timeout_ms("status"), REQUEST_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn a_refused_remote_endpoint_never_names_the_local_data_directory() {
+        let remote = display_unreachable("100.64.0.9:45280", &None);
+        assert!(
+            !remote.contains("data dir"),
+            "the local directory does not belong in a remote refusal: {remote}"
+        );
+        assert!(
+            remote.contains("100.64.0.9:45280 — is it running?"),
+            "{remote}"
+        );
+        let local = display_unreachable(
+            "\\\\.\\pipe\\openbutler",
+            &Some("C:\\data\\openbutler-daemon".to_owned()),
+        );
+        assert!(
+            local.contains("(data dir: C:\\data\\openbutler-daemon)"),
+            "{local}"
+        );
     }
 }
