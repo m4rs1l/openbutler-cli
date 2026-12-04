@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-04
+
+### Fixed
+
+- A refused remote endpoint no longer names the client's own data directory
+  next to the remote address; only a local pipe reports it.
+
 ## [0.0.15] - 2026-12-04
 
 ### Added
