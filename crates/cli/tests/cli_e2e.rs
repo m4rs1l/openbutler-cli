@@ -124,6 +124,74 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// A fake host that answers again after a stop: the restart flow probes
+/// for the endpoint that came back (the real host's replacement rebinds
+/// it), so this fixture listens twice. `serve` stays the one-connection
+/// twin - a stopped host must go dark for the stop polls to see it.
+#[cfg(windows)]
+fn serve_restarts(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let name = openbutler_protocol::endpoint::endpoint_for(&dir).socket_name();
+    // The first instance is bound before the spawn, so the revival flow's
+    // own first dial cannot race the bind (the same rule as `serve`).
+    let mut options = tokio::net::windows::named_pipe::ServerOptions::new();
+    options.first_pipe_instance(true);
+    let first = options.create(&name).unwrap();
+    tokio::spawn(async move {
+        let mut pending = Some(first);
+        for _ in 0..2 {
+            let mut server = match pending.take() {
+                Some(server) => server,
+                None => {
+                    // The previous instance can still be closing while a
+                    // poll holds it: recreate until the name is free
+                    // instead of panicking the fake host away.
+                    let mut created = None;
+                    for _ in 0..250 {
+                        let mut options = tokio::net::windows::named_pipe::ServerOptions::new();
+                        options.first_pipe_instance(true);
+                        match options.create(&name) {
+                            Ok(server) => {
+                                created = Some(server);
+                                break;
+                            }
+                            Err(_) => {
+                                tokio::time::sleep(std::time::Duration::from_millis(20)).await
+                            }
+                        }
+                    }
+                    created.expect("the pipe name never came free")
+                }
+            };
+            server.connect().await.unwrap();
+            frame_loop(&mut server, responder.clone()).await;
+        }
+    })
+}
+
+#[cfg(not(windows))]
+fn serve_restarts(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let path = openbutler_protocol::endpoint::endpoint_for(&dir)
+        .target()
+        .clone();
+    let openbutler_protocol::endpoint::Endpoint::UnixSocket(path) = path else {
+        panic!("posix endpoint must be a unix socket");
+    };
+    let first = tokio::net::UnixListener::bind(&path).unwrap();
+    tokio::spawn(async move {
+        let mut pending = Some(first);
+        for _ in 0..2 {
+            let listener = match pending.take() {
+                Some(listener) => listener,
+                None => tokio::net::UnixListener::bind(&path).unwrap(),
+            };
+            let (mut stream, _) = listener.accept().await.unwrap();
+            frame_loop(&mut stream, responder.clone()).await;
+        }
+    })
+}
+
 async fn frame_loop<S>(stream: &mut S, responder: Responder)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -1764,15 +1832,17 @@ async fn daemon_restart_stops_with_the_restart_flag_then_starts_again() {
             },
         )
     };
-    let _server = serve(&dir, responder);
+    let _server = serve_restarts(&dir, responder);
 
-    // The spawn half needs a real host, so it fails on a missing executable;
-    // reaching that error proves the stop half ran to completion first.
-    let missing = dir.join("no-such-daemon.exe");
-    let error = openbutler_cli::commands::daemon::restart_with(&dir, &missing)
+    // The host relaunches itself on the wire: one ask, then the endpoint
+    // answers again and the closing line names the pid it carried.
+    let text = openbutler_cli::commands::daemon::restart_with(&dir)
         .await
-        .unwrap_err();
-    assert!(error.to_string().contains("Could not start"), "{error}");
+        .unwrap();
+    assert!(
+        text.contains("Background host restarted (pid 4242)"),
+        "{text}"
+    );
 
     let payload = seen
         .lock()
@@ -1789,13 +1859,12 @@ async fn daemon_restart_stops_with_the_restart_flag_then_starts_again() {
 #[tokio::test]
 async fn daemon_restart_tolerates_a_host_that_is_not_running() {
     let dir = unique_dir("daemon-restart-idle");
-    let missing = dir.join("no-such-daemon.exe");
-    let error = openbutler_cli::commands::daemon::restart_with(&dir, &missing)
+    let error = openbutler_cli::commands::daemon::restart(&dir)
         .await
         .unwrap_err();
-    // Not "cannot connect": with nothing to recycle the flow goes straight
-    // to the start half.
-    assert!(error.to_string().contains("Could not start"), "{error}");
+    // Nothing to recycle and no local executable to spawn: the answer
+    // names the two real remedies instead of hunting a path.
+    assert!(error.to_string().contains("No host is running"), "{error}");
 }
 
 // ------------------------------------------------ top-level stop/restart

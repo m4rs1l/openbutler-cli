@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Lifecycle commands follow the connection rule: `stop` and `restart`
+  dial the registered host when there is one and the local pipe
+  otherwise, and their answers name the target ("Stopped the host on
+  <address>." vs the local sentence). `restart` asks the host to
+  relaunch itself and waits for the endpoint to answer again - no local
+  executable hunt anywhere in the flow - a registered host that is down
+  points at its own supervisor, `start` with a registration points at
+  `connect --forget`, and the resolve errors name the two real remedies.
+
+### Changed
+
 - The command help reads in plain language: lifecycle, log, audit,
   events, actions, config and connect say what a person would do, the
   stale `mcp` browser line is gone, and internal phrasing (query

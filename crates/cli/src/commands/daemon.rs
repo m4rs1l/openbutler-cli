@@ -42,34 +42,44 @@ pub async fn status(data_dir: &Path) -> Result<String, CliError> {
 
 /// `openbutler daemon stop` — graceful stop, then wait for the endpoint.
 ///
-/// Not running is a normal answer (exit 0), a running host is asked to
-/// stop and polled until its endpoint disappears, and a host that is
-/// still there after the window fails with the source's refusal: there
-/// is no pid record to verify an identity against, so it is never
-/// terminated blindly.
+/// The target follows the connection rule: the registered host when
+/// there is one, this machine's host otherwise. Not running is a normal
+/// answer (exit 0), a running host is asked to stop and polled until its
+/// endpoint disappears, and a host that is still there after the window
+/// fails with the source's refusal: there is no pid record to verify an
+/// identity against, so it is never terminated blindly.
 pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    let pid = match status_pid(&data_dir).await {
-        Ok(pid) => pid,
-        Err(CliError::Client(ClientError::Unreachable { .. })) => {
+    let registered =
+        openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some());
+    let mut client = match crate::client::Client::connect(&data_dir).await {
+        Ok(client) => client,
+        Err(ClientError::Unreachable { .. }) => {
             return Ok("Background host is not running.".to_owned());
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(CliError::Client(error)),
     };
+    let target = client.endpoint().to_owned();
+    let pid =
+        decode_status(super::call_request(&mut client, super::status_request("status")).await?)?
+            .pid;
     // The host acks `stop` before it begins shutting down, so the reply
     // is read while the endpoint is still alive. A refusal is held: like
     // the source, it is only reported if the host is still there when
     // the window expires (a racing restart already answered the need).
-    let ack = commands::ask(&data_dir, "stop").await;
+    let ack = call_on(&mut client, "stop", None).await;
+    drop(client);
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
         tokio::time::sleep(POLL).await;
-        match status_pid(&data_dir).await {
-            Err(CliError::Client(ClientError::Unreachable { .. })) => {
-                return Ok("Background host stopped.".to_owned());
+        match crate::client::Client::connect(&data_dir).await {
+            Ok(alive) => {
+                drop(alive);
             }
-            Err(error) => return Err(error),
-            Ok(_) => {}
+            Err(ClientError::Unreachable { .. }) => {
+                return Ok(stop_sentence(registered, &target));
+            }
+            Err(error) => return Err(CliError::Client(error)),
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(match ack {
@@ -84,26 +94,74 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
 
 /// `openbutler daemon restart` — recycle the host.
 ///
-/// Source: the one restart flow shared by `openbutler restart` and
-/// `openbutler daemon restart` (cli-main.ts L1669-1691, daemon.ts L414),
-/// read 2026-11-24. Divergence, deliberate: this build has no browser surface
-/// at all - the daemon serves an API, not a UI - so the source's
-/// browser-server lines have nothing to report.
+/// The target follows the connection rule: a registered host is asked to
+/// come back over the wire (the host relaunches itself before the ack),
+/// a local host that answers is recycled the same way, and a local host
+/// that is not running is started - there is nothing to stop. A
+/// registered host that is down is its supervisor's job, not this
+/// client's.
 pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
-    let exe = resolve_daemon_exe()?;
-    restart_with(data_dir, &exe).await
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    match crate::client::Client::connect(&data_dir).await {
+        Ok(client) => {
+            drop(client);
+            restart_with(&data_dir).await
+        }
+        Err(ClientError::Unreachable { .. }) => {
+            if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
+                return Ok(
+                    "The registered host is not answering; it is started by its own supervisor on its machine."
+                        .to_owned(),
+                );
+            }
+            let exe = resolve_daemon_exe()?;
+            let started = start_status(&data_dir, &exe, None, false).await?;
+            Ok(render_restarted(started.status.pid))
+        }
+        Err(error) => Err(CliError::Client(error)),
+    }
 }
 
-/// Restart with an explicit executable (the test seam, like [`start_with`]).
-pub async fn restart_with(data_dir: &Path, exe: &Path) -> Result<String, CliError> {
+/// The recycle flow for a host that answers: one connection carries the
+/// restart ask, and the endpoint is polled until the replacement - which
+/// the host spawns for itself before the ack - answers again.
+pub async fn restart_with(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     // The source's first line goes out before the stop (cli-main.ts L1675).
     println!("Stopping active runs and saving sessions…");
-    stop_for_restart(&data_dir).await?;
-    // A restart keeps the saved listener and records nothing new: the boot
-    // binds the stored preference, exactly like a flagless start.
-    let started = start_status(&data_dir, exe, None, false).await?;
-    Ok(render_restarted(started.status.pid))
+    let mut client = crate::client::Client::connect(&data_dir).await?;
+    let ack = call_on(
+        &mut client,
+        "stop",
+        Some(("restart", serde_json::Value::Bool(true))),
+    )
+    .await;
+    drop(client);
+    let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
+    loop {
+        tokio::time::sleep(POLL).await;
+        match crate::client::Client::connect(&data_dir).await {
+            Ok(mut revived) => {
+                let pid = decode_status(
+                    super::call_request(&mut revived, super::status_request("restart-probe"))
+                        .await?,
+                )?
+                .pid;
+                return Ok(render_restarted(pid));
+            }
+            Err(ClientError::Unreachable { .. }) if tokio::time::Instant::now() < deadline => {}
+            Err(ClientError::Unreachable { .. }) => {
+                return Err(match ack {
+                    Err(error) => error,
+                    Ok(_) => CliError::Stop(
+                        "The host stopped but did not come back; start it with `openbutler daemon start`."
+                            .to_owned(),
+                    ),
+                });
+            }
+            Err(error) => return Err(CliError::Client(error)),
+        }
+    }
 }
 
 /// The source's two closing lines (cli-main.ts L1677, L1683).
@@ -161,48 +219,6 @@ pub async fn run_foreground_with(
     Ok(status.code().unwrap_or(1))
 }
 
-/// The stop half of a restart: the same wait as [`stop`], asking with the
-/// source's `restart` flag (daemon.ts L369) so every other client hears the
-/// restart wording. A host that is not running is fine — there is nothing to
-/// recycle.
-async fn stop_for_restart(data_dir: &Path) -> Result<(), CliError> {
-    // One connection carries the probe and the ask, the same shape as
-    // \`start_with\`: the host can never leave between the two and turn the
-    // ask into a silent no-op.
-    let mut client = match crate::client::Client::connect_local(data_dir).await {
-        Ok(client) => client,
-        Err(ClientError::Unreachable { .. }) => return Ok(()),
-        Err(error) => return Err(CliError::Client(error)),
-    };
-    let pid =
-        decode_status(super::call_request(&mut client, super::status_request("status")).await?)?
-            .pid;
-    let ack = call_on(
-        &mut client,
-        "stop",
-        Some(("restart", serde_json::Value::Bool(true))),
-    )
-    .await;
-    drop(client);
-    let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
-    loop {
-        tokio::time::sleep(POLL).await;
-        match status_pid(data_dir).await {
-            Err(CliError::Client(ClientError::Unreachable { .. })) => return Ok(()),
-            Err(error) => return Err(error),
-            Ok(_) => {}
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(match ack {
-                Err(error) => error,
-                Ok(_) => CliError::Stop(format!(
-                    "OpenButler host process {pid} did not stop. Its process identity cannot be verified, so it was not terminated."
-                )),
-            });
-        }
-    }
-}
-
 /// `openbutler daemon start` — spawn the host (or report the one that
 /// is already answering) and wait until its endpoint responds.
 ///
@@ -217,8 +233,19 @@ pub async fn start(
     listen: Option<String>,
     no_listen: bool,
 ) -> Result<String, CliError> {
+    // The connection rule decides what "start" can mean: a registered
+    // host lives (and starts) on its own machine - this client only
+    // points at it - so a local spawn would start the wrong thing.
+    let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
+        return Err(CliError::Start(
+            "This client has a host registered; that host is started on its own machine. \
+             Drop the registration with `openbutler connect --forget` to run a host here."
+                .to_owned(),
+        ));
+    }
     let exe = resolve_daemon_exe()?;
-    start_with(data_dir, &exe, listen, no_listen).await
+    start_with(&data_dir, &exe, listen, no_listen).await
 }
 
 /// Start with an explicit executable — the test seam for the spawn
@@ -618,14 +645,18 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
             return Ok(sibling);
         }
         return Err(CliError::Start(format!(
-            "Could not find the daemon executable next to {} (looked for {}). \
-             Set OPENBUTLER_DAEMON to its path.",
+            "No host is running and no local daemon executable sits next to {} (looked for {}). \
+             Install a host with `openbutler daemon install`, or connect to one with \
+             `openbutler connect <address> <user>`.",
             current.display(),
             sibling.display()
         )));
     }
     Err(CliError::Start(
-        "Could not locate the daemon executable; set OPENBUTLER_DAEMON to its path.".to_owned(),
+        "No host is running and no local daemon executable could be located. \
+         Install a host with `openbutler daemon install`, or connect to one with \
+         `openbutler connect <address> <user>`."
+            .to_owned(),
     ))
 }
 
@@ -693,11 +724,6 @@ async fn status_report(data_dir: &Path) -> Result<openbutler_protocol::DaemonSta
         action: "status",
         source,
     })
-}
-
-/// The host's status reduced to the pid the stop flow tracks.
-async fn status_pid(data_dir: &Path) -> Result<u32, CliError> {
-    Ok(status_report(data_dir).await?.pid)
 }
 
 /// Registers the login entry that starts the host at sign-in.
@@ -801,5 +827,34 @@ mod catalog_tests {
             "no cache: the pin decides"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The stop answer names its target: a registered host says where it
+/// stood, the local one keeps the source's sentence.
+fn stop_sentence(registered: bool, target: &str) -> String {
+    if registered {
+        format!("Stopped the host on {target}.")
+    } else {
+        "Background host stopped.".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod stop_sentence_tests {
+    use super::stop_sentence;
+
+    /// The two targets read differently, and the local sentence stays
+    /// byte-stable (the source's wording, pinned by the e2e too).
+    #[test]
+    fn the_stop_answer_names_its_target() {
+        assert_eq!(
+            stop_sentence(false, r"\\.\pipe\openbutler-abc"),
+            "Background host stopped."
+        );
+        assert_eq!(
+            stop_sentence(true, "100.64.0.5:45280"),
+            "Stopped the host on 100.64.0.5:45280."
+        );
     }
 }
