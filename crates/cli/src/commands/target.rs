@@ -42,19 +42,38 @@ pub(crate) fn registration_refusal() -> CliError {
 ///   host first (the behaviour the source always had), while a local-only
 ///   verb keeps its own on-this-machine refusal.
 pub async fn connect_for(data_dir: &Path, action: &str) -> Result<Client, CliError> {
+    connect_for_sub(data_dir, action, None).await
+}
+
+/// The connection one *subcommand* asks for: the catalog's per-command
+/// exposure decides when the action declares one (`mcp add` is local
+/// while `mcp list` is remote), the action's own exposure otherwise -
+/// one rule either way, read from the protocol, never re-invented here.
+pub async fn connect_for_sub(
+    data_dir: &Path,
+    action: &str,
+    command: Option<&str>,
+) -> Result<Client, CliError> {
     let entry = openbutler_protocol::find(action)
         .ok_or_else(|| CliError::Answer(format!("Unknown action: {action}.")))?;
+    let exposure = match (command, entry.commands) {
+        (Some(name), Some(steps)) => steps
+            .iter()
+            .find(|step| step.name == name)
+            .map(|step| step.exposure)
+            .unwrap_or(entry.exposure),
+        _ => entry.exposure,
+    };
+    // A local verb never dials away to be refused somewhere else: the
+    // registration wins first, whether or not that host answers.
+    if exposure == Exposure::Local && registered(data_dir) {
+        return Err(registration_refusal());
+    }
     match crate::commands::signin::open(data_dir).await {
         Ok(client) => Ok(client),
         Err(CliError::Client(ClientError::Unreachable { endpoint, .. }))
             if registered(data_dir) =>
         {
-            if entry.exposure == Exposure::Local {
-                // The verb belongs to this machine, but this client is
-                // signed into a remote host - the registration wins and
-                // says where the host is.
-                return Err(registration_refusal());
-            }
             Err(CliError::Answer(openbutler_client::unreachable_sentence(
                 &endpoint,
             )))

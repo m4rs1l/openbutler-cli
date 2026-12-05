@@ -76,12 +76,16 @@ pub async fn run(data_dir: &Path, action: Option<String>) -> Result<String, CliE
 
 /// One `mcp.manage` list call: the server set and the host's screen.
 async fn list(data_dir: &Path) -> Result<Value, CliError> {
-    call(data_dir, vec![("command", json!("list"))]).await
+    let mut client = target_connect(data_dir, "list").await?;
+    call_fields(&mut client, "mcp.manage", vec![("command", json!("list"))]).await
 }
 
 /// Adds one server from prompted answers. Every answer is collected whole
 /// before the host sees it, so a half-configured server can never be saved.
 async fn add(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
+    // The connection rule first: a registered backend refuses this local
+    // command before a single question is asked.
+    let mut client = target_connect(data_dir, "add").await?;
     let Some(id) = input(term, "Server id (letters, digits, underscore, dash)") else {
         return Ok(());
     };
@@ -141,8 +145,9 @@ async fn add(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
         };
         http_server(transport, &url, headers)
     };
-    let result = call(
-        data_dir,
+    let result = call_fields(
+        &mut client,
+        "mcp.manage",
         vec![
             ("command", json!("add")),
             ("id", json!(id.trim())),
@@ -171,6 +176,9 @@ async fn remove(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
         term.write("No MCP servers are configured.");
         return Ok(());
     }
+    // The connection rule before the questions: a registered backend
+    // refuses this local command without a prompt being shown.
+    let mut client = target_connect(data_dir, "remove").await?;
     let labels: Vec<&str> = ids.iter().map(String::as_str).collect();
     let Some(picked) = select(term, "Choose a server to remove", &labels) else {
         return Ok(());
@@ -182,8 +190,9 @@ async fn remove(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
     if !confirmed {
         return Ok(());
     }
-    let result = call(
-        data_dir,
+    let result = call_fields(
+        &mut client,
+        "mcp.manage",
         vec![("command", json!("remove")), ("id", json!(ids[picked]))],
     )
     .await?;
@@ -218,9 +227,10 @@ fn http_server(slot: usize, url: &str, headers: Value) -> Value {
 }
 
 /// One `mcp.manage` call with its payload fields.
-async fn call(data_dir: &Path, fields: Vec<(&str, Value)>) -> Result<Value, CliError> {
-    let mut client = Client::connect(data_dir).await?;
-    call_fields(&mut client, "mcp.manage", fields).await
+/// The connection `mcp.manage` asks for, decided by the subcommand's own
+/// exposure in the protocol catalog - one rule, read from the contract.
+async fn target_connect(data_dir: &Path, command: &str) -> Result<Client, CliError> {
+    crate::commands::target::connect_for_sub(data_dir, "mcp.manage", Some(command)).await
 }
 
 /// The host's lines as text, painted through this client's palette.
