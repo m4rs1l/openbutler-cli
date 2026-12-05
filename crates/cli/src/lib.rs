@@ -28,11 +28,19 @@ use std::io::Write;
 
 use clap::{FromArgMatches, Parser, error::ErrorKind};
 
+/// The program name: the command tree's name and the identity line's
+/// first word, from one constant.
+const NAME: &str = "openbutler";
+
+/// What `--version` prints after the program name, composed once so
+/// the flag and the `client:` line can never drift apart.
+pub const VERSION_IDENTITY: &str = concat!(env!("CARGO_PKG_VERSION"), " (cli)");
+
 /// The parsed subcommand tree (`openbutler --help`).
 #[derive(Debug, Parser)]
 #[command(
-    name = "openbutler",
-    version = concat!(env!("CARGO_PKG_VERSION"), " (cli)"),
+    name = NAME,
+    version = VERSION_IDENTITY,
     about = "Command-line client for the OpenButler daemon"
 )]
 pub struct Cli {
@@ -50,6 +58,20 @@ pub struct Cli {
     /// One provider id (with `--list-models`).
     #[arg(long, value_name = "ID", requires = "list_models")]
     pub provider: Option<String>,
+}
+
+/// The identity this client types about itself: exactly the string
+/// `openbutler --version` prints, rendered by clap from the same name
+/// and version constants the command tree uses - one composer, and no
+/// rebuild of the command tree on the deep async path. The `info`
+/// screen appends it as the `client:` line: this client names itself,
+/// never shared code.
+pub fn identity() -> String {
+    clap::Command::new(NAME)
+        .version(VERSION_IDENTITY)
+        .render_version()
+        .trim_end()
+        .to_owned()
 }
 
 /// `openbutler events` subcommands (cli-main.ts L1585-1610).
@@ -989,6 +1011,21 @@ mod install_tests {
         };
         let text = error.to_string();
         assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The `client:` line and `--version` are one string: identity is
+    /// asked from clap itself, so the two can never drift apart.
+    #[test]
+    fn the_client_identity_is_what_version_prints() {
+        let error = match Cli::try_parse_from(["openbutler", "--version"]) {
+            Ok(_) => panic!("--version is not a command"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            super::identity(),
+            error.to_string().trim_end(),
+            "identity is the exact string --version prints"
+        );
     }
 
     /// The renamed verb and its kept alias parse to one command: the

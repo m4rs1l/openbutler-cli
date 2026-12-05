@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `status` is now `info` (the old name stays as an alias): the screen
+  answers host, state, session and attached clients, and this client
+  types its own `client:` identity line after the host's lines - shared
+  code never hardcodes a client type into the host's rows. A registered
+  host that does not answer, or a local host that is not running,
+  renders a calm `state:` line with the start command instead of an
+  error (exit 0); the wire action stays `status`, so older hosts keep
+  answering this request.
 - `openbutler daemon uninstall` now stops at a running host ("stop it
   first"), asks this machine's control plane to remove the login entry
   (the plane takes itself down with it), and only then removes the

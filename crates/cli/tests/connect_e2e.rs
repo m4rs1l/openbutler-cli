@@ -569,6 +569,18 @@ async fn logout_renders_the_hosts_line_and_keeps_the_registration() {
         frames[1]["action"], "auth.logout",
         "the sign-out travels as the catalogued action"
     );
+    // The admission frame is the client ring's own lane; the request
+    // behind it is this client's, so it names itself for the roster.
+    assert_eq!(
+        frames[1]["clientName"],
+        env!("CARGO_PKG_NAME"),
+        "the non-admission frame carries this client's package name"
+    );
+    assert_eq!(
+        frames[1]["clientVersion"],
+        env!("CARGO_PKG_VERSION"),
+        "the non-admission frame carries this build's version"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

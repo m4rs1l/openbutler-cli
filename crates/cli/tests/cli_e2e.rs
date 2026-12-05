@@ -227,8 +227,19 @@ fn success(request: &DaemonRequest, result: serde_json::Value) -> DaemonResponse
     }
 }
 
+/// The identity fields `stamp_identity` adds to every request this
+/// client sends. The exact-payload pins below compare the whole
+/// payload, so their expectation carries the stamp too.
+fn with_identity(mut payload: Value) -> Value {
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("clientName".to_owned(), json!(env!("CARGO_PKG_NAME")));
+        object.insert("clientVersion".to_owned(), json!(env!("CARGO_PKG_VERSION")));
+    }
+    payload
+}
+
 #[tokio::test]
-async fn status_renders_the_host_report_line_by_line() {
+async fn info_renders_the_host_report_and_types_the_client_line() {
     let dir = unique_dir("status");
     let responder: Responder = Arc::new(|request| match request.action.as_str() {
         "status" => {
@@ -259,15 +270,18 @@ async fn status_renders_the_host_report_line_by_line() {
     let _server = serve(&dir, responder);
 
     let text = execute(Command::Info { json: false }, &dir).await.unwrap();
-    assert_eq!(
-        text,
+    // The host's lines verbatim, then one blank line and this client's
+    // own identity - the line the client types for itself.
+    let expected = format!(
         "pid:           4242\n\
          started:       2026-11-22T01:02:03Z\n\
          clients:       1\n\
          schedules:     4\n\
          entry:         dist/index.js\n\
-         build:         source"
+         build:         source\n\nclient: {}",
+        openbutler_cli::identity()
     );
+    assert_eq!(text, expected);
 }
 
 /// Compatibility from facts: the client states the actions it knows in
@@ -526,11 +540,24 @@ async fn a_response_for_another_request_is_refused() {
     assert!(error.to_string().contains("different request id"));
 }
 
+/// An unregistered client with no local host: the question "is it up"
+/// gets a calm answer with exit 0, not an error. `--json` keeps the raw
+/// contract and still propagates the dial failure.
 #[tokio::test]
-async fn a_missing_daemon_is_an_actionable_message() {
+async fn an_absent_local_host_is_a_calm_state_line() {
     let dir = unique_dir("absent");
 
-    let error = execute(Command::Info { json: false }, &dir)
+    let text = execute(Command::Info { json: false }, &dir).await.unwrap();
+    assert!(
+        text.starts_with("client: "),
+        "the client still says who it is: {text:?}"
+    );
+    assert!(
+        text.contains("state:     no host is running — start it with: openbutler daemon start"),
+        "{text:?}"
+    );
+
+    let error = execute(Command::Info { json: true }, &dir)
         .await
         .unwrap_err();
     let message = error.to_string();
@@ -539,6 +566,39 @@ async fn a_missing_daemon_is_an_actionable_message() {
         "{message}"
     );
     assert!(message.contains("is it running?"), "{message}");
+}
+
+/// A registered host that does not answer: the endpoint is the stored
+/// target, the state line is calm, and the answer is still exit 0.
+#[tokio::test]
+async fn a_registered_host_that_is_down_is_a_calm_state_line() {
+    let dir = unique_dir("registered-dead");
+    let target = openbutler_protocol::BackendTarget::new(
+        "127.0.0.1".to_owned(),
+        1,
+        "test-device".to_owned(),
+        "2026-11-27T09:00:00.000Z".to_owned(),
+    );
+    let session = openbutler_cli::remote::StoredSession {
+        session_id: "dev-1".to_owned(),
+        token: "obt_test_session".to_owned(),
+        expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+    };
+    openbutler_cli::remote::save(&dir, &target, &session).unwrap();
+
+    let text = execute(Command::Info { json: false }, &dir).await.unwrap();
+    assert!(
+        text.starts_with("client: "),
+        "the client still says who it is: {text:?}"
+    );
+    assert!(
+        text.contains(
+            "state:     not answering at 127.0.0.1:1 — start it with: openbutler daemon start"
+        ),
+        "{text:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------- run (S2)
@@ -1852,7 +1912,7 @@ async fn daemon_restart_stops_with_the_restart_flag_then_starts_again() {
         .expect("the stop ask must arrive");
     assert_eq!(
         payload,
-        json!({ "restart": true }),
+        with_identity(json!({ "restart": true })),
         "the restart flow must carry the source's restart flag"
     );
 }
@@ -1990,7 +2050,9 @@ async fn list_models_prints_the_hosts_lines_and_carries_the_flags() {
     );
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "provider": "mock", "filter": "tools", "limit": 1 }))
+        Some(with_identity(
+            json!({ "provider": "mock", "filter": "tools", "limit": 1 })
+        ))
     );
 }
 
@@ -2059,8 +2121,8 @@ async fn permissions_renders_the_four_values_and_the_two_explanations() {
     assert_eq!(lines.len(), 6, "a bare call prints the two info lines only");
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({})),
-        "a bare call carries no fields"
+        Some(with_identity(json!({}))),
+        "a bare call carries nothing beyond this client's identity"
     );
 }
 
@@ -2108,12 +2170,12 @@ async fn permissions_sends_every_flag_and_prints_the_success_lines() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({
+        Some(with_identity(json!({
             "mode": "auto-review",
             "reviewTimeoutSeconds": 45,
             "approvalTimeoutSeconds": 30,
             "reviewModel": "mock/model-x"
-        }))
+        })))
     );
     assert_eq!(
         &lines[0][25..],
@@ -2206,7 +2268,7 @@ async fn events_retry_sends_the_id_and_prints_the_answer() {
     assert_eq!(text, "{\n  \"status\": \"pending\"\n}");
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "eventId": "e1" }))
+        Some(with_identity(json!({ "eventId": "e1" })))
     );
 }
 
@@ -2253,7 +2315,11 @@ async fn prune_previews_with_the_source_lines() {
     );
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "kind": "events", "olderThan": "30d", "apply": false }))
+        Some(with_identity(json!({
+            "kind": "events",
+            "olderThan": "30d",
+            "apply": false
+        })))
     );
 }
 
@@ -2297,7 +2363,11 @@ async fn prune_applies_with_the_success_line() {
     assert_eq!(lines[1], "\u{2714} Pruned 6 record(s).");
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "kind": "actions", "olderThan": "30d", "apply": true }))
+        Some(with_identity(json!({
+            "kind": "actions",
+            "olderThan": "30d",
+            "apply": true
+        })))
     );
 }
 
@@ -2800,7 +2870,7 @@ async fn sessions_prune_previews_the_host_lines() {
     );
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "olderThan": "30d", "apply": false }))
+        Some(with_identity(json!({ "olderThan": "30d", "apply": false })))
     );
 }
 
@@ -2851,7 +2921,7 @@ async fn sessions_prune_applies_with_the_success_line() {
     );
     assert_eq!(
         seen.lock().unwrap().clone(),
-        Some(json!({ "olderThan": "30d", "apply": true }))
+        Some(with_identity(json!({ "olderThan": "30d", "apply": true })))
     );
 }
 
@@ -3148,7 +3218,7 @@ async fn approve_lists_the_hosts_dials() {
         text,
         "\u{2500}\u{2500} Recent auto-review denials \u{2500}\u{2500}\n  #  TOOL\n\u{b7} Approve one with `openbutler approve <n>`."
     );
-    assert_eq!(seen.lock().unwrap().clone(), Some(json!({})));
+    assert_eq!(seen.lock().unwrap().clone(), Some(with_identity(json!({}))));
 }
 
 #[tokio::test]
@@ -3174,7 +3244,10 @@ async fn approve_sends_the_number_and_prints_the_hosts_answer() {
         .await
         .unwrap();
     assert_eq!(text, "\u{2714} Approved `execute_command` for one retry.");
-    assert_eq!(seen.lock().unwrap().clone(), Some(json!({ "index": 1 })));
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({ "index": 1 })))
+    );
 }
 
 /// A search prints exactly the screen the host composed, and sends the

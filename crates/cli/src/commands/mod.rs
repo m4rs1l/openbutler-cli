@@ -44,7 +44,8 @@ use crate::CliError;
 /// own refusal sentence.
 pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
     let mut client = crate::commands::signin::open(data_dir).await?;
-    let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
+    let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
+    stamp_identity(&mut request);
     match client.call(&request).await? {
         DaemonResponse::Success { result, .. } => {
             // The host publishes its keys with the answer; remember them
@@ -56,26 +57,44 @@ pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
     }
 }
 
-/// One stateless action carrying a single payload field.
+/// One stateless action carrying a single payload field, stamped with
+/// this client's identity before it travels.
 pub async fn ask_with(
     data_dir: &Path,
     action: &str,
     field: (&str, Value),
 ) -> Result<Value, CliError> {
     let mut client = crate::commands::signin::open(data_dir).await?;
-    daemon::call_fields(&mut client, action, vec![field]).await
+    let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
+    request.payload.insert(field.0.to_owned(), field.1);
+    stamp_identity(&mut request);
+    call_request(&mut client, request).await
 }
 
-/// Every `status` request is built here so it always carries the client
-/// version and the actions this build knows: the host compares both with
-/// its own catalog and composes the answer (skew line and advice) - no
-/// status path can silently lose either fact.
+/// States who is asking: the package name and this build's version,
+/// inserted only when the caller has not set them. The host's roster
+/// reads both to name an attached connection, so a request without them
+/// would show up there unnamed. Admission frames (`login`, `auth`) are
+/// the client ring's own lane and are never stamped here.
+pub(crate) fn stamp_identity(request: &mut DaemonRequest) {
+    request
+        .payload
+        .entry("clientName".to_owned())
+        .or_insert_with(|| Value::String(env!("CARGO_PKG_NAME").to_owned()));
+    request
+        .payload
+        .entry("clientVersion".to_owned())
+        .or_insert_with(|| Value::String(env!("CARGO_PKG_VERSION").to_owned()));
+}
+
+/// Every `status` request is built here so it always carries this
+/// client's identity, the client version and the actions this build
+/// knows: the host compares the facts with its own catalog and composes
+/// the answer (skew line and advice) - no status path can silently lose
+/// any of them.
 pub(crate) fn status_request(label: &str) -> DaemonRequest {
     let mut request = DaemonRequest::new(label.to_owned(), "status");
-    request.payload.insert(
-        "clientVersion".to_owned(),
-        Value::String(env!("CARGO_PKG_VERSION").to_owned()),
-    );
+    stamp_identity(&mut request);
     request.payload.insert(
         "actions".to_owned(),
         Value::Array(
@@ -89,11 +108,13 @@ pub(crate) fn status_request(label: &str) -> DaemonRequest {
 }
 
 /// Send one already-shaped request: catalog gate, correlation and the
-/// success/failure union live in exactly one place.
+/// success/failure union live in exactly one place. Every shaped
+/// request is stamped with this client's identity on the way out.
 pub(crate) async fn call_request(
     client: &mut crate::client::Client,
-    request: DaemonRequest,
+    mut request: DaemonRequest,
 ) -> Result<Value, CliError> {
+    stamp_identity(&mut request);
     daemon::require_declared(&request.action)?;
     match client.call(&request).await? {
         DaemonResponse::Success { result, .. } => Ok(result),
@@ -106,14 +127,19 @@ pub(crate) async fn call_request(
 mod tests {
     use super::*;
 
-    /// Every status request states the client version and this build's
-    /// action list - the host needs both to compose the skew line and the
-    /// compatibility advice, and a silently missing field would hide a
-    /// mismatch from the operator.
+    /// Every status request states this client's identity and version
+    /// and this build's action list - the host needs all of it to
+    /// compose the skew line and the compatibility advice, and a
+    /// silently missing field would hide a mismatch from the operator.
     #[test]
-    fn every_status_request_states_the_client_version() {
+    fn every_status_request_states_the_client_identity() {
         let request = status_request("status-after-connect");
         assert_eq!(request.action, "status");
+        assert_eq!(
+            request.payload.get("clientName"),
+            Some(&Value::String(env!("CARGO_PKG_NAME").to_owned())),
+            "the client's package name travels with every status request"
+        );
         assert_eq!(
             request.payload.get("clientVersion"),
             Some(&Value::String(env!("CARGO_PKG_VERSION").to_owned())),
@@ -130,9 +156,41 @@ mod tests {
         );
     }
 
+    /// The stamp fills only what is missing: a caller that named its own
+    /// client keeps that name, and the version is never left behind.
+    #[test]
+    fn stamp_identity_fills_only_missing_fields() {
+        let mut request = DaemonRequest::new("probe", "about.report");
+        stamp_identity(&mut request);
+        assert_eq!(
+            request.payload.get("clientName"),
+            Some(&Value::String(env!("CARGO_PKG_NAME").to_owned()))
+        );
+        assert_eq!(
+            request.payload.get("clientVersion"),
+            Some(&Value::String(env!("CARGO_PKG_VERSION").to_owned()))
+        );
+
+        let mut custom = DaemonRequest::new("probe", "about.report");
+        custom.payload.insert(
+            "clientName".to_owned(),
+            Value::String("other-client".to_owned()),
+        );
+        stamp_identity(&mut custom);
+        assert_eq!(
+            custom.payload.get("clientName"),
+            Some(&Value::String("other-client".to_owned())),
+            "an explicit name is never overwritten"
+        );
+        assert_eq!(
+            custom.payload.get("clientVersion"),
+            Some(&Value::String(env!("CARGO_PKG_VERSION").to_owned()))
+        );
+    }
+
     /// Source scan: outside this file (the single builder), no command may
     /// assemble a bare `status` request - they all go through
-    /// `status_request`, so none can forget the version field.
+    /// `status_request`, so none can forget the identity fields.
     #[test]
     fn no_command_builds_a_status_request_around_the_builder() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
