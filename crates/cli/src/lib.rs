@@ -119,8 +119,10 @@ pub enum ActionsCommand {
 /// The S1 command set; the tree grows with each slice.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Command {
-    /// What the host is doing now: build, sessions, clients, workspace.
-    Status {
+    /// Which host this client is attached to: up or not, since when,
+    /// through which door, and which client this is.
+    #[command(alias = "status")]
+    Info {
         /// Print the host's answer as JSON, capability keys included.
         #[arg(long)]
         json: bool,
@@ -501,7 +503,7 @@ pub enum DaemonCommand {
 /// point the same code at a fixture endpoint; `main` passes the real one.
 pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
     match command {
-        Command::Status { json } => commands::status::run(data_dir, json).await,
+        Command::Info { json } => commands::info::run(data_dir, json).await,
         Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
         Command::Events { command } => commands::ledger::events(data_dir, command).await,
         Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
@@ -987,6 +989,24 @@ mod install_tests {
         };
         let text = error.to_string();
         assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The renamed verb and its kept alias parse to one command: the
+    /// wire action stays `status`, only this client's spelling changed.
+    #[test]
+    fn info_parses_and_status_is_its_alias() {
+        match parse(&["openbutler", "info"]).command {
+            Some(Command::Info { json: false }) => {}
+            _ => panic!("expected info"),
+        }
+        match parse(&["openbutler", "status"]).command {
+            Some(Command::Info { json: false }) => {}
+            _ => panic!("`status` must parse as the info alias"),
+        }
+        match parse(&["openbutler", "info", "--json"]).command {
+            Some(Command::Info { json: true }) => {}
+            _ => panic!("expected info --json"),
+        }
     }
 
     #[test]

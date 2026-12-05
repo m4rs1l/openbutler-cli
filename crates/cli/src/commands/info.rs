@@ -1,4 +1,4 @@
-//! `openbutler status` — the daemon's own report, composed by the host.
+//! `openbutler info` — the daemon's own report, composed by the host.
 //!
 //! The host answers `DaemonStatus` with the finished screen (`lines`): the
 //! pid, the start time, the workspace and client counts, the schedule and

@@ -258,9 +258,7 @@ async fn status_renders_the_host_report_line_by_line() {
     });
     let _server = serve(&dir, responder);
 
-    let text = execute(Command::Status { json: false }, &dir)
-        .await
-        .unwrap();
+    let text = execute(Command::Info { json: false }, &dir).await.unwrap();
     assert_eq!(
         text,
         "pid:           4242\n\
@@ -321,9 +319,7 @@ async fn status_states_its_known_actions_and_prints_only_the_hosts_line() {
     });
     let _server = serve(&dir, responder);
 
-    let text = execute(Command::Status { json: false }, &dir)
-        .await
-        .unwrap();
+    let text = execute(Command::Info { json: false }, &dir).await.unwrap();
     assert!(
         text.contains("This client is out of date: update it."),
         "the host's advice is printed: {text:?}"
@@ -403,7 +399,7 @@ async fn status_json_prints_the_raw_answer_with_the_version() {
     });
     let _server = serve(&dir, responder);
 
-    let text = execute(Command::Status { json: true }, &dir).await.unwrap();
+    let text = execute(Command::Info { json: true }, &dir).await.unwrap();
     let value: Value = serde_json::from_str(&text).expect("--json prints valid JSON");
     assert_eq!(
         value["capabilities"],
@@ -534,7 +530,7 @@ async fn a_response_for_another_request_is_refused() {
 async fn a_missing_daemon_is_an_actionable_message() {
     let dir = unique_dir("absent");
 
-    let error = execute(Command::Status { json: false }, &dir)
+    let error = execute(Command::Info { json: false }, &dir)
         .await
         .unwrap_err();
     let message = error.to_string();

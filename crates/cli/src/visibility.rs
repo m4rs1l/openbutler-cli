@@ -35,7 +35,7 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // Host configuration and integrations (settings.setup lives here too).
         "setup" | "permissions" | "mcp" => Some("settings.manage"),
         // Reads and sessions: member-visible by their own keys.
-        "status" | "about" | "config" | "usage" => Some("status.read"),
+        "info" | "about" | "config" | "usage" => Some("status.read"),
         "run" | "approve" => Some("sessions.write"),
         "notifications" => Some("notifications"),
         "skills" | "list-models" => Some("catalog.read"),
@@ -286,7 +286,7 @@ mod tests {
         }
         // The member's own surface stays.
         for shown in [
-            "status",
+            "info",
             "sessions",
             "run",
             "about",
@@ -330,6 +330,13 @@ mod tests {
                 "`daemon {hidden}` must be hidden:\n{text}"
             );
         }
+    }
+
+    /// The renamed verb keeps the row `status` had: same capability, so
+    /// every account that could see the old screen sees the new one.
+    #[test]
+    fn info_maps_to_the_status_read_capability() {
+        assert_eq!(required_capability("info"), Some("status.read"));
     }
 
     #[test]

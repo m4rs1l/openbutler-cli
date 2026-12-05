@@ -1,6 +1,6 @@
 //! `openbutler daemon <subcommand>` — host lifecycle over the local pipe.
 //!
-//! `status` shares the render authority with `openbutler status` (one
+//! `status` shares the render authority with `openbutler info` (one
 //! report, two spellings). `stop` fires the host's own `stop` action —
 //! it acks before shutting down — and then waits for the endpoint to go
 //! away. Nothing here terminates a process: this build keeps no pid
@@ -34,10 +34,10 @@ struct StartupFailure {
     retryable: bool,
 }
 
-/// `openbutler daemon status` — the host's report, as `status` renders it.
+/// `openbutler daemon status` — the host's report, as `info` renders it.
 pub async fn status(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    commands::status::run(&data_dir, false).await
+    commands::info::run(&data_dir, false).await
 }
 
 /// `openbutler daemon stop` — graceful stop, then wait for the endpoint.

@@ -272,7 +272,7 @@ async fn a_stored_backend_routes_later_commands_over_tcp() {
     let (addr, seen) = serve(1).await;
     store(&dir, addr);
 
-    let text = execute(Command::Status { json: false }, &dir)
+    let text = execute(Command::Info { json: false }, &dir)
         .await
         .expect("status runs remotely");
     assert!(text.contains("host line"), "the host's screen is printed");
@@ -371,7 +371,7 @@ async fn a_half_stored_backend_is_refused_not_ignored() {
     )
     .unwrap();
 
-    let error = execute(Command::Status { json: false }, &dir)
+    let error = execute(Command::Info { json: false }, &dir)
         .await
         .expect_err("a target without a credential must not be used");
     let message = error.to_string();
