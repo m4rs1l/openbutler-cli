@@ -218,6 +218,27 @@ impl Client {
         Ok(client)
     }
 
+    /// Dials this machine's own control plane (loopback, the pinned port).
+    /// The plane's loopback door trusts the machine itself the way the host
+    /// pipe does: the stored session is offered when there is one, an empty
+    /// auth frame when there is not - the peer address is the identity.
+    pub async fn connect_local_plane(data_dir: &Path) -> Result<Self, ClientError> {
+        let address = format!(
+            "127.0.0.1:{}",
+            openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT
+        );
+        let mut client = Self::dial_remote(&address, data_dir).await?;
+        // The frame needs a non-empty token to classify as `auth`; a
+        // local plane never verifies it (the peer address is the identity),
+        // so an absent session presents the marker instead of a secret.
+        let token = crate::remote::load_session(data_dir)
+            .map_err(ClientError::Backend)?
+            .map(|session| session.token)
+            .unwrap_or_else(|| "local".to_owned());
+        client.authenticate(&token).await?;
+        Ok(client)
+    }
+
     /// Dials the local endpoint, skipping the stored backend. Host
     /// management (`daemon start|stop|restart|run`) uses this: those verbs
     /// are about this machine's process, never the remote one.

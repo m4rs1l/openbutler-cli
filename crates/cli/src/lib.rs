@@ -485,8 +485,12 @@ pub enum DaemonCommand {
     },
     /// Start the host automatically at sign-in.
     Install,
-    /// Stop starting the host at sign-in.
-    Uninstall,
+    /// Remove this machine's login entry and program files.
+    Uninstall {
+        /// Also remove the data directory (memories, sessions, settings).
+        #[arg(long)]
+        purge: bool,
+    },
     /// Check for a newer release, install it, and restart the host.
     Update,
 }
@@ -514,7 +518,9 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                 commands::daemon::start(data_dir, listen, no_listen).await
             }
             DaemonCommand::Install => commands::daemon::install(data_dir).await,
-            DaemonCommand::Uninstall => commands::daemon::uninstall(data_dir).await,
+            DaemonCommand::Uninstall { purge } => {
+                commands::daemon::uninstall(data_dir, purge).await
+            }
             DaemonCommand::Update => commands::daemon::update(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
@@ -1003,7 +1009,7 @@ mod install_tests {
     fn daemon_uninstall_is_its_own_subcommand() {
         match parse(&["openbutler", "daemon", "uninstall"]).command {
             Some(Command::Daemon {
-                command: Some(DaemonCommand::Uninstall),
+                command: Some(DaemonCommand::Uninstall { purge: false }),
             }) => {}
             _ => panic!("expected daemon uninstall"),
         }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `openbutler daemon uninstall` now stops at a running host ("stop it
+  first"), asks this machine's control plane to remove the login entry
+  (the plane takes itself down with it), and only then removes the
+  program files - it never starts a host to remove it. `--purge` takes
+  the data directory too.
+
 ### Added
 
 - `openbutler login` signs this registered client in (the stored account

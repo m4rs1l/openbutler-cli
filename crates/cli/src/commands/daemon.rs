@@ -793,9 +793,21 @@ pub async fn install(data_dir: &Path) -> Result<String, CliError> {
 /// Removes the login entry. Idempotent: nothing to remove is still success,
 /// and an entry that belongs to another command is refused by the host's
 /// own guard, unchanged.
-pub async fn uninstall(data_dir: &Path) -> Result<String, CliError> {
-    let result = ask_live(data_dir, "daemon.uninstall").await?;
-    sentence_of(result, "daemon.uninstall")
+/// `openbutler daemon uninstall` - this machine's removal, in the owner's
+/// order: the host must be stopped first, the control plane removes the
+/// login entry and goes down with it, then the program files go (the data
+/// only with `--purge`). Never starts a host to remove it.
+pub async fn uninstall(data_dir: &Path, purge: bool) -> Result<String, CliError> {
+    if crate::client::Client::connect_local(data_dir).await.is_ok() {
+        return Err(CliError::Answer(
+            "The host is still running; stop it first: openbutler daemon stop.".to_owned(),
+        ));
+    }
+    let result = crate::uninstall::plane_uninstall(data_dir).await?;
+    let sentence = sentence_of(result, "daemon.uninstall")?;
+    let mut lines = vec![sentence];
+    lines.extend(crate::uninstall::remove_files(data_dir, purge)?);
+    Ok(lines.join("\n"))
 }
 
 /// `openbutler daemon update` - one synchronized call: the host checks

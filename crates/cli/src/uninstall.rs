@@ -133,6 +133,82 @@ pub fn parse_environment_path(stdout: &str) -> Option<(String, String)> {
     })
 }
 
+/// The control plane's half of a removal: the plane takes the login entry
+/// down and goes down with it. The answer is the plane's own payload; the
+/// wait gives its delayed exit time to land before the files go.
+pub(crate) async fn plane_uninstall(data_dir: &Path) -> Result<serde_json::Value, CliError> {
+    let mut client = crate::client::Client::connect_local_plane(data_dir).await?;
+    let request = openbutler_protocol::DaemonRequest::new("uninstall", "daemon.uninstall");
+    let result = crate::commands::call_request(&mut client, request).await?;
+    drop(client);
+    // The plane exits 500 ms after its answer; sleep past that so no live
+    // process still holds the binary the caller is about to remove.
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    Ok(result)
+}
+
+/// The program files, the PATH line and (with `purge`) the data: the tail
+/// both removal entries share. The running binary holds its own directory
+/// on Windows, so a watcher finishes that removal once this process is
+/// gone. `None` for the install root means this copy was not laid down by
+/// the installer, and only the data question remains.
+pub(crate) fn remove_files(data_dir: &Path, purge: bool) -> Result<Vec<String>, CliError> {
+    let exe = std::env::current_exe().map_err(|error| CliError::Answer(error.to_string()))?;
+    remove_files_at(&exe, data_dir, purge)
+}
+
+/// [`remove_files`] with the program path handed in, so a test lays out its
+/// own install tree instead of depending on where the test binary lives.
+pub(crate) fn remove_files_at(
+    exe: &Path,
+    data_dir: &Path,
+    purge: bool,
+) -> Result<Vec<String>, CliError> {
+    let install_dir = install_dir(exe);
+    let bin_dir = install_dir.as_ref().map(|root| root.join("bin"));
+    let mut lines: Vec<String> = Vec::new();
+    match (&install_dir, &bin_dir) {
+        (Some(root), Some(bin)) => {
+            lines.extend(remove_paths(bin)?);
+            match std::fs::remove_dir_all(root) {
+                Ok(()) => lines.push(ui::success("Program files removed.")),
+                // The running binary holds its own directory on Windows: a
+                // watcher finishes the job once this process is gone.
+                Err(_) if exe.starts_with(root) => {
+                    deferred_removal(root)?;
+                    lines.push(ui::info(
+                        "Program files will be removed as this process exits.",
+                    ));
+                }
+                Err(error) => {
+                    return Err(CliError::Answer(format!(
+                        "Could not remove {}: {error}",
+                        root.display()
+                    )));
+                }
+            }
+        }
+        _ => lines.push(ui::warn(
+            "This OpenButler was not installed by the installer, so there is no program directory to remove.",
+        )),
+    }
+    if purge {
+        match std::fs::remove_dir_all(data_dir) {
+            Ok(()) => lines.push(ui::success("Data removed.")),
+            Err(_) => lines.push(ui::warn(&format!(
+                "Could not fully remove {}; delete it manually.",
+                data_dir.display()
+            ))),
+        }
+    } else if install_dir.is_some() {
+        lines.push(ui::info(&format!(
+            "Your data stays at {}. Delete that folder to remove it.",
+            data_dir.display()
+        )));
+    }
+    Ok(lines)
+}
+
 /// Removes the program, the login entry and the PATH line.
 pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> {
     let exe = std::env::current_exe().map_err(|error| CliError::Answer(error.to_string()))?;
@@ -189,18 +265,12 @@ pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> 
         confirm(options.purge)?;
     }
 
-    // The login entry goes first, while a host can still answer: the daemon
-    // owns the machine change, so a stopped host is started for this one
-    // call and stopped again below when it was not running before.
-    let mut started_here = false;
+    // The login entry goes through the control plane now: the plane is
+    // what removes supervision (and itself), never a freshly started host.
     if autostart {
-        if !host_running {
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            started_here = true;
-        }
         lines.push(daemon_uninstall_sentence(data_dir).await?);
     }
-    if host_running || started_here {
+    if host_running {
         let stopped = crate::commands::daemon::stop(data_dir).await;
         if must_abort(true, stopped.is_ok()) {
             let reason = match &stopped {
@@ -213,42 +283,7 @@ pub async fn run(data_dir: &Path, options: Options) -> Result<String, CliError> 
         }
         lines.push(ui::success("Background host stopped."));
     }
-    if let Some(bin) = &targets.bin_dir {
-        lines.extend(remove_paths(bin)?);
-    }
-    if let Some(root) = &targets.install_dir {
-        match std::fs::remove_dir_all(root) {
-            Ok(()) => lines.push(ui::success("Program files removed.")),
-            // The running binary holds its own directory on Windows: a watcher
-            // finishes the job once this process is gone.
-            Err(_) if exe.starts_with(root) => {
-                deferred_removal(root)?;
-                lines.push(ui::info(
-                    "Program files will be removed as this process exits.",
-                ));
-            }
-            Err(error) => {
-                return Err(CliError::Answer(format!(
-                    "Could not remove {}: {error}",
-                    root.display()
-                )));
-            }
-        }
-    }
-    if options.purge {
-        match std::fs::remove_dir_all(data_dir) {
-            Ok(()) => lines.push(ui::success("Data removed.")),
-            Err(_) => lines.push(ui::warn(&format!(
-                "Could not fully remove {}; delete it manually.",
-                data_dir.display()
-            ))),
-        }
-    } else if targets.install_dir.is_some() {
-        lines.push(ui::info(&format!(
-            "Your data stays at {}. Delete that folder to remove it.",
-            data_dir.display()
-        )));
-    }
+    lines.extend(remove_files(data_dir, options.purge)?);
     lines.push(String::new());
     lines.push(ui::success(
         "OpenButler uninstalled. Restart your terminal to clear the PATH entry from this session.",
@@ -283,9 +318,10 @@ fn confirm(purge: bool) -> Result<(), CliError> {
     }
 }
 
-/// The host's removal sentence: the action is asked of a running host.
+/// The plane's removal sentence: the action is asked of this machine's
+/// control plane, never of a host the client would have to start.
 async fn daemon_uninstall_sentence(data_dir: &Path) -> Result<String, CliError> {
-    let result = crate::commands::ask(data_dir, "daemon.uninstall").await?;
+    let result = plane_uninstall(data_dir).await?;
     match result.get("sentence").and_then(|value| value.as_str()) {
         Some(sentence) => Ok(sentence.to_owned()),
         None => Err(CliError::Answer(
@@ -558,5 +594,77 @@ mod tests {
         );
         // Nothing matches: the value comes back byte for byte.
         assert_eq!(remove_path_entry(value, Path::new(r"C:\Elsewhere")), value);
+    }
+}
+
+#[cfg(test)]
+mod remove_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn layout(tag: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("ob-unfiles-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join(".installed-openbutlerd"), "version=0.0.24\n").unwrap();
+        std::fs::write(root.join("bin").join("openbutlerd"), b"elf").unwrap();
+        root
+    }
+
+    /// An installed tree goes: PATH line stripped, program directory gone,
+    /// data kept unless `--purge` says otherwise.
+    #[test]
+    fn an_installed_tree_is_removed_and_the_data_stays_without_purge() {
+        let root = layout("installed");
+        // The data directory lives outside the install prefix, the way the
+        // installer lays it out - a purge must not take it by accident.
+        let data = std::env::temp_dir().join(format!("ob-undata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("state.db"), b"rows").unwrap();
+        let exe = root.join("bin").join("openbutlerd");
+
+        let lines = remove_files_at(&exe, &data, false).unwrap();
+        let text = lines.join("\n");
+        assert!(text.contains("Program files removed."), "{text}");
+        assert!(!root.join("bin").exists(), "the program directory is gone");
+        assert!(
+            data.join("state.db").exists(),
+            "without --purge the data stays"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// `--purge` takes the data too; a build tree (no marker) is never
+    /// deleted - only the data question remains.
+    #[test]
+    fn purge_takes_the_data_and_a_build_tree_is_left_alone() {
+        let root = layout("purge");
+        let data = std::env::temp_dir().join(format!("ob-undata-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("state.db"), b"rows").unwrap();
+        let exe = root.join("bin").join("openbutlerd");
+        remove_files_at(&exe, &data, true).unwrap();
+        assert!(!data.exists(), "--purge removes the data directory");
+
+        let bare = std::env::temp_dir().join(format!("ob-unfiles-bare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bare);
+        std::fs::create_dir_all(&bare).unwrap();
+        let bare_exe = bare.join("openbutlerd");
+        std::fs::write(&bare_exe, b"elf").unwrap();
+        let lines = remove_files_at(&bare_exe, &bare, false).unwrap();
+        assert!(
+            lines.join("\n").contains("not installed by the installer"),
+            "a build tree is never the installer's to delete"
+        );
+        assert!(bare_exe.exists(), "the binary stays");
+
+        let _ = std::fs::remove_dir_all(&bare);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
