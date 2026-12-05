@@ -45,6 +45,10 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
 
     match args.action {
         Some(Action::Read { id, all }) => {
+            // `read all` is the inbox form of the same request: the word
+            // is what a hand types, so it maps to the flag instead of
+            // looking up a notification nobody ever created.
+            let (id, all) = read_targets(id, all);
             let mut fields: Vec<(&str, Value)> = Vec::new();
             if let Some(id) = id {
                 // Never `id` on the wire: the envelope flattens payload
@@ -98,5 +102,35 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             }
             Ok(out)
         }
+    }
+}
+
+/// What a mark-read request targets: the literal word `all` is the inbox
+/// form, a real id marks that one row, and `--all` wins over any id.
+fn read_targets(id: Option<String>, all: bool) -> (Option<String>, bool) {
+    let all = all || id.as_deref() == Some("all");
+    let id = if all { None } else { id };
+    (id, all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_targets;
+
+    /// The word a hand types reaches the same wire shape as `--all`, and
+    /// a real notification id is never mistaken for it.
+    #[test]
+    fn the_word_all_is_the_inbox_form_and_a_real_id_stays_one_row() {
+        assert_eq!(read_targets(Some("all".to_owned()), false), (None, true));
+        assert_eq!(
+            read_targets(Some("notif-abc".to_owned()), false),
+            (Some("notif-abc".to_owned()), false)
+        );
+        assert_eq!(read_targets(None, true), (None, true));
+        // `--all` wins even when an id was typed along with it.
+        assert_eq!(
+            read_targets(Some("notif-abc".to_owned()), true),
+            (None, true)
+        );
     }
 }

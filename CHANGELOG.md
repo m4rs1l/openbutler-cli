@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `notifications read all` marks the whole inbox: the word a hand types
+  maps to the same wire shape as `--all` instead of looking up a
+  notification nobody ever created.
+- `mcp add` / `mcp remove` follow the single connection rule by their
+  own subcommand exposure: a registered backend is refused before any
+  dial and before the first question, never after the daemon turns the
+  command away.
+
 ### Changed
 
 - `openbutler daemon uninstall` now stops at a running host ("stop it
