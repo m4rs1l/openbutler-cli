@@ -102,7 +102,7 @@ pub async fn run_with_source(
 
     let Some(target) = target else {
         return Err(CliError::Answer(format!(
-            "connect needs a host and port, e.g. openbutler connect 100.64.0.5:{}",
+            "connect points this client at a host on another machine: openbutler connect <host>:<port> <username> (e.g. 100.64.0.5:{}). On this machine no connect is needed: local commands reach the daemon over its pipe.",
             openbutler_protocol::DEFAULT_LISTEN_PORT
         )));
     };
