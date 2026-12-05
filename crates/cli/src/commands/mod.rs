@@ -13,11 +13,14 @@ pub mod daemon;
 pub mod keys;
 pub mod ledger;
 pub mod log;
+pub mod login;
+pub mod logout;
 pub mod mcp;
 pub mod models;
 pub mod notifications;
 pub mod permissions;
 pub mod run;
+pub mod signin;
 
 pub mod sessions;
 pub mod setup;
@@ -40,7 +43,7 @@ use crate::CliError;
 /// here the success/failure union splits into `Ok(result)` or the daemon's
 /// own refusal sentence.
 pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client = crate::commands::signin::open(data_dir).await?;
     let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     match client.call(&request).await? {
         DaemonResponse::Success { result, .. } => {
@@ -59,7 +62,7 @@ pub async fn ask_with(
     action: &str,
     field: (&str, Value),
 ) -> Result<Value, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client = crate::commands::signin::open(data_dir).await?;
     daemon::call_fields(&mut client, action, vec![field]).await
 }
 

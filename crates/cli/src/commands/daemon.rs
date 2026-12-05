@@ -51,7 +51,7 @@ pub async fn status(data_dir: &Path) -> Result<String, CliError> {
 pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let registered =
-        openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some());
+        openbutler_client::remote::load_target(&data_dir).is_ok_and(|stored| stored.is_some());
     let mut client = match crate::client::Client::connect(&data_dir).await {
         Ok(client) => client,
         Err(ClientError::Unreachable { .. }) => {
@@ -111,7 +111,9 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
             restart_with(&data_dir).await
         }
         Err(ClientError::Unreachable { .. }) => {
-            if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
+            if openbutler_client::remote::load_target(&data_dir)
+                .is_ok_and(|stored| stored.is_some())
+            {
                 return control_plane_restart(&data_dir).await;
             }
             let exe = resolve_daemon_exe()?;
@@ -292,7 +294,7 @@ pub async fn start(
     // host lives (and starts) on its own machine - this client only
     // points at it - so a local spawn would start the wrong thing.
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    if openbutler_client::remote::load(&data_dir).is_ok_and(|stored| stored.is_some()) {
+    if openbutler_client::remote::load_target(&data_dir).is_ok_and(|stored| stored.is_some()) {
         return Err(crate::commands::target::registration_refusal());
     }
     let exe = resolve_daemon_exe()?;

@@ -13,9 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use openbutler_cli::commands::connect::{self, SecretPrompt};
+use openbutler_cli::commands::{login, logout, signin};
 use openbutler_cli::remote::{self, StoredSession};
 use openbutler_cli::{CliError, Command, execute};
-use openbutler_protocol::{BackendTarget, DaemonResponse, FrameDecoder, MAX_DAEMON_FRAME_BYTES};
+use openbutler_protocol::{
+    AccountFile, BackendTarget, DaemonResponse, FrameDecoder, MAX_DAEMON_FRAME_BYTES,
+    SESSION_REFUSED,
+};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -38,6 +42,16 @@ fn unique_dir(tag: &str) -> PathBuf {
 /// Binds a loopback listener and answers `connections` connections with the
 /// contract's shapes, recording every request frame it saw.
 async fn serve(connections: usize) -> (SocketAddr, Seen) {
+    serve_behavior(connections, false).await
+}
+
+/// The same host, but the stored token is refused - the state a client
+/// reaches after the session expired or was revoked.
+async fn serve_refusing_auth(connections: usize) -> (SocketAddr, Seen) {
+    serve_behavior(connections, true).await
+}
+
+async fn serve_behavior(connections: usize, refuse_auth: bool) -> (SocketAddr, Seen) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
@@ -51,7 +65,13 @@ async fn serve(connections: usize) -> (SocketAddr, Seen) {
             tokio::spawn(async move {
                 let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
                 while let Some(message) = socket.next().await {
-                    let payload = match message.unwrap() {
+                    // A client may drop without the closing handshake (the
+                    // refused-sign-in path does); that ends the exchange,
+                    // it is not a protocol fault here.
+                    let Ok(message) = message else {
+                        break;
+                    };
+                    let payload = match message {
                         Message::Text(text) => text.as_str().as_bytes().to_vec(),
                         Message::Binary(bytes) => bytes.to_vec(),
                         _ => continue,
@@ -71,7 +91,23 @@ async fn serve(connections: usize) -> (SocketAddr, Seen) {
                                     "expiresAt": "2026-12-27T09:00:00.000Z"
                                 }),
                             ),
+                            "auth" if refuse_auth => DaemonResponse::Failure {
+                                version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
+                                id,
+                                ok: false,
+                                error: SESSION_REFUSED.to_owned(),
+                            },
                             "auth" => success(id, json!({ "authenticated": true })),
+                            "auth.logout" => success(
+                                id,
+                                json!({
+                                    "revoked": true,
+                                    "lines": [{
+                                        "tone": "success",
+                                        "text": "Signed out; this device's session is revoked."
+                                    }]
+                                }),
+                            ),
                             "status" => success(
                                 id,
                                 json!({
@@ -156,7 +192,6 @@ fn store(dir: &std::path::Path, addr: SocketAddr) {
     let target = BackendTarget::new(
         addr.ip().to_string(),
         addr.port(),
-        "owner",
         "laptop",
         "2026-11-27T09:00:00.000Z",
     );
@@ -171,7 +206,8 @@ fn store(dir: &std::path::Path, addr: SocketAddr) {
 #[tokio::test]
 async fn connect_stores_the_target_and_the_session_and_prints_the_host_screen() {
     let dir = unique_dir("login");
-    let (addr, seen) = serve(1).await;
+    // Two connections: the registration probe, then the sign-in itself.
+    let (addr, seen) = serve(2).await;
     let mut prompt = Script::new(&["correct horse battery"]);
 
     let text = connect::run(
@@ -202,7 +238,7 @@ async fn connect_stores_the_target_and_the_session_and_prints_the_host_screen() 
 
     assert!(text.contains("host line"), "the host's screen is printed");
     assert!(
-        text.contains("This client now uses"),
+        text.contains("This client now holds a session"),
         "the one client line names its own file: {text}"
     );
 
@@ -212,8 +248,13 @@ async fn connect_stores_the_target_and_the_session_and_prints_the_host_screen() 
         "the target file must never hold the credential"
     );
     let backend: Value = serde_json::from_str(&target).unwrap();
-    assert_eq!(backend["username"], "owner");
     assert_eq!(backend["port"], addr.port());
+    assert!(
+        backend.get("username").is_none(),
+        "the account lives in its own file, not the target"
+    );
+    let account = std::fs::read_to_string(dir.join(remote::ACCOUNT_FILE)).expect("account file");
+    assert!(account.contains("owner"), "the account names who signs in");
 
     let credential =
         std::fs::read_to_string(dir.join(remote::CREDENTIAL_FILE)).expect("credential file");
@@ -253,7 +294,6 @@ fn saving_again_replaces_the_credential_and_restores_private_permissions() {
     let target = BackendTarget::new(
         "127.0.0.1".to_owned(),
         45280,
-        "owner".to_owned(),
         "laptop".to_owned(),
         "2026-11-27T09:00:00.000Z".to_owned(),
     );
@@ -322,7 +362,6 @@ async fn a_half_stored_backend_is_refused_not_ignored() {
     let target = BackendTarget::new(
         addr.ip().to_string(),
         addr.port(),
-        "owner",
         "laptop",
         "2026-11-27T09:00:00.000Z",
     );
@@ -337,8 +376,8 @@ async fn a_half_stored_backend_is_refused_not_ignored() {
         .expect_err("a target without a credential must not be used");
     let message = error.to_string();
     assert!(
-        message.contains("cannot be read") && message.contains("connect --forget"),
-        "the refusal names the file and the remedy: {message}"
+        message.contains("signed out") && message.contains("openbutler login"),
+        "the sign-in state says sign in, not that a file is broken: {message}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -370,7 +409,8 @@ async fn connect_without_a_terminal_is_refused_before_dialing() {
 #[tokio::test]
 async fn the_piped_password_skips_the_prompt_and_reads_the_line() {
     let dir = unique_dir("password-stdin");
-    let (addr, seen) = serve(1).await;
+    // Registration probe first, then the sign-in with the piped line.
+    let (addr, seen) = serve(2).await;
     // A headless terminal must not be asked: the line comes from the source
     // and travels verbatim to the host - the same promise `admin create`
     // and `user add` keep behind --password-stdin.
@@ -390,6 +430,182 @@ async fn the_piped_password_skips_the_prompt_and_reads_the_line() {
     let frames = seen.lock().unwrap().clone();
     assert_eq!(frames[0]["action"], "login");
     assert_eq!(frames[0]["password"], "piped secret", "verbatim line");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn connect_without_a_username_only_registers() {
+    let dir = unique_dir("register");
+    // The registration probe needs the upgrade to succeed; it sends nothing.
+    let (addr, seen) = serve(1).await;
+    let mut prompt = Script::headless();
+
+    let text = connect::run(
+        &dir,
+        Some(addr.to_string()),
+        None,
+        false,
+        false,
+        &mut prompt,
+    )
+    .await
+    .expect("registration succeeds without a terminal");
+
+    assert!(
+        text.contains(&format!("This client now points at {addr}")),
+        "the registration names the address: {text}"
+    );
+    assert!(
+        text.contains("openbutler login"),
+        "the way in is named: {text}"
+    );
+    assert!(
+        dir.join(remote::BACKEND_FILE).exists(),
+        "the target is stored"
+    );
+    assert!(
+        !dir.join(remote::CREDENTIAL_FILE).exists(),
+        "no session is minted by registration"
+    );
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "registration sends no frames - the upgrade is the proof"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn login_stores_the_session_and_the_account() {
+    let dir = unique_dir("login-cmd");
+    let (addr, seen) = serve(3).await;
+    connect::run(
+        &dir,
+        Some(addr.to_string()),
+        None,
+        false,
+        false,
+        &mut Script::headless(),
+    )
+    .await
+    .expect("register first");
+
+    // First sign-in names the account; the piped line is the password.
+    let text = login::run_with_source(
+        &dir,
+        Some("owner".to_owned()),
+        true,
+        &mut &b"piped secret\n"[..],
+        &mut Script::headless(),
+    )
+    .await
+    .expect("login succeeds");
+    assert!(
+        text.contains("host line"),
+        "the host's screen proves it: {text}"
+    );
+    assert!(dir.join(remote::CREDENTIAL_FILE).exists(), "session stored");
+    let account = std::fs::read_to_string(dir.join(remote::ACCOUNT_FILE)).expect("account file");
+    assert!(account.contains("owner"), "the account names who signed in");
+
+    // Second sign-in defaults to the stored account: no username argument.
+    login::run_with_source(
+        &dir,
+        None,
+        true,
+        &mut &b"piped secret\n"[..],
+        &mut Script::headless(),
+    )
+    .await
+    .expect("the stored account is asked for");
+    let frames = seen.lock().unwrap().clone();
+    let last_login = frames
+        .iter()
+        .rev()
+        .find(|frame| frame["action"] == "login")
+        .expect("the second sign-in sent a login frame");
+    assert_eq!(
+        last_login["username"], "owner",
+        "the stored account travels with the retry"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn logout_renders_the_hosts_line_and_keeps_the_registration() {
+    let dir = unique_dir("logout-cmd");
+    let (addr, seen) = serve(3).await;
+    store(&dir, addr);
+    remote::save_account(&dir, &AccountFile::new("owner", "2026-12-05T00:00:00.000Z")).unwrap();
+
+    let text = logout::run(&dir).await.expect("sign-out succeeds");
+
+    // The sentence is the host's, rendered verbatim.
+    assert!(
+        text.contains("Signed out; this device's session is revoked."),
+        "the host's own line is what prints: {text}"
+    );
+    assert!(
+        !dir.join(remote::CREDENTIAL_FILE).exists(),
+        "the local session is gone"
+    );
+    assert!(
+        dir.join(remote::BACKEND_FILE).exists(),
+        "the registration stays"
+    );
+    assert!(
+        dir.join(remote::ACCOUNT_FILE).exists(),
+        "the account stays for the next login"
+    );
+
+    let frames = seen.lock().unwrap().clone();
+    assert_eq!(
+        frames[0]["action"], "auth",
+        "the session authenticates first"
+    );
+    assert_eq!(
+        frames[1]["action"], "auth.logout",
+        "the sign-out travels as the catalogued action"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_expired_session_prompts_once_and_signs_in_again() {
+    let dir = unique_dir("reauth");
+    let (addr, seen) = serve_refusing_auth(3).await;
+    store(&dir, addr);
+    remote::save_account(&dir, &AccountFile::new("owner", "2026-12-05T00:00:00.000Z")).unwrap();
+
+    let mut prompt = Script::new(&["correct horse battery"]);
+    let client = signin::open_with(&dir, &mut prompt)
+        .await
+        .expect("the refused session is re-entered with one prompt");
+    drop(client);
+
+    let frames = seen.lock().unwrap().clone();
+    assert_eq!(
+        frames[0]["action"], "auth",
+        "the stored token is tried first"
+    );
+    // The refusal itself is why a login frame exists at all: with an
+    // accepted session `open_with` returns without prompting.
+    assert_eq!(frames[1]["action"], "login", "one prompt, one sign-in");
+    assert_eq!(
+        frames[1]["password"], "correct horse battery",
+        "the answer travels verbatim"
+    );
+    assert_eq!(
+        frames[1]["username"], "owner",
+        "the stored account names who is signing in"
+    );
+    assert!(
+        dir.join(remote::CREDENTIAL_FILE).exists(),
+        "the fresh session is stored"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

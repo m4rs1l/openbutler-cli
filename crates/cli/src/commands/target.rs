@@ -18,7 +18,7 @@ use crate::CliError;
 
 /// Whether this data directory points at a registered backend.
 fn registered(data_dir: &Path) -> bool {
-    openbutler_client::remote::load(data_dir).is_ok_and(|stored| stored.is_some())
+    openbutler_client::remote::load_target(data_dir).is_ok_and(|target| target.is_some())
 }
 
 /// The registration refusal, owned in one place: a verb that can only run
@@ -44,9 +44,11 @@ pub(crate) fn registration_refusal() -> CliError {
 pub async fn connect_for(data_dir: &Path, action: &str) -> Result<Client, CliError> {
     let entry = openbutler_protocol::find(action)
         .ok_or_else(|| CliError::Answer(format!("Unknown action: {action}.")))?;
-    match Client::connect(data_dir).await {
+    match crate::commands::signin::open(data_dir).await {
         Ok(client) => Ok(client),
-        Err(ClientError::Unreachable { endpoint, .. }) if registered(data_dir) => {
+        Err(CliError::Client(ClientError::Unreachable { endpoint, .. }))
+            if registered(data_dir) =>
+        {
             if entry.exposure == Exposure::Local {
                 // The verb belongs to this machine, but this client is
                 // signed into a remote host - the registration wins and
@@ -57,13 +59,13 @@ pub async fn connect_for(data_dir: &Path, action: &str) -> Result<Client, CliErr
                 &endpoint,
             )))
         }
-        Err(ClientError::Unreachable { .. }) => {
+        Err(CliError::Client(ClientError::Unreachable { .. })) => {
             // No registration: bring this machine's host up, exactly as
             // these verbs always did, then reconnect through the same rule.
             crate::commands::daemon::start(data_dir, None, false).await?;
-            Client::connect(data_dir).await.map_err(CliError::Client)
+            crate::commands::signin::open(data_dir).await
         }
-        Err(error) => Err(CliError::Client(error)),
+        Err(error) => Err(error),
     }
 }
 
@@ -139,7 +141,6 @@ mod tests {
         let target = openbutler_protocol::BackendTarget::new(
             "127.0.0.1".to_owned(),
             1,
-            "owner".to_owned(),
             "test-device".to_owned(),
             "2026-12-04T00:00:00.000Z".to_owned(),
         );
@@ -178,7 +179,6 @@ mod tests {
         let target = openbutler_protocol::BackendTarget::new(
             "127.0.0.1".to_owned(),
             1,
-            "owner".to_owned(),
             "test-device".to_owned(),
             "2026-12-04T00:00:00.000Z".to_owned(),
         );

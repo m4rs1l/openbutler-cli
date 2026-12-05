@@ -19,7 +19,7 @@ use serde_json::Value;
 /// A subcommand that reaches the machine: no capability row of its own
 /// (local pairing or credential work, or a parent whose children carry
 /// the rows). Always shown.
-const LOCAL: &[&str] = &["connect", "help", "sessions", "daemon"];
+const LOCAL: &[&str] = &["connect", "help", "sessions", "daemon", "login", "logout"];
 
 /// The capability every action behind a root subcommand needs.
 /// Unknown names default to visible (a new command never vanishes

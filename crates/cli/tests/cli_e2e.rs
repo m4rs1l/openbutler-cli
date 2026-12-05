@@ -3347,13 +3347,8 @@ async fn backup_json_carries_the_report() {
 #[tokio::test]
 async fn backup_targets_the_stored_backend() {
     let dir = unique_dir("backup-remote");
-    let target = openbutler_protocol::BackendTarget::new(
-        "127.0.0.1",
-        1,
-        "owner",
-        "cli-test",
-        "2026-12-01T00:00:00Z",
-    );
+    let target =
+        openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
     let session = openbutler_cli::client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
@@ -3383,13 +3378,8 @@ async fn backup_targets_the_stored_backend() {
 #[tokio::test]
 async fn daemon_update_on_a_down_registered_host_reports_it() {
     let dir = unique_dir("update-down-host");
-    let target = openbutler_protocol::BackendTarget::new(
-        "127.0.0.1",
-        1,
-        "owner",
-        "cli-test",
-        "2026-12-01T00:00:00Z",
-    );
+    let target =
+        openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
     let session = openbutler_cli::client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),

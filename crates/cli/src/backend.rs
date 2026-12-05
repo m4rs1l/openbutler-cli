@@ -44,7 +44,7 @@ impl ClientBackend {
     /// host sends them looking for a process they never had.
     pub async fn connect(data_dir: &Path) -> Result<Self, ClientError> {
         let registered =
-            openbutler_client::remote::load(data_dir).is_ok_and(|stored| stored.is_some());
+            openbutler_client::remote::load_target(data_dir).is_ok_and(|stored| stored.is_some());
         match Client::connect(data_dir).await {
             Ok(client) => Ok(Self {
                 client,

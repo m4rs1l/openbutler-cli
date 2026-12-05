@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `openbutler login` signs this registered client in (the stored account
+  unless named) and `openbutler logout` revokes the session on the host
+  and drops the local copy, keeping the registration and the account for
+  the next sign-in.
+
+### Changed
+
+- `openbutler connect <host:port>` now only registers: the host must
+  answer (the WebSocket upgrade is the proof) and no credential is
+  involved; with a username it still signs in at once. An expired or
+  missing session no longer sends the owner back through connect - a
+  terminal is prompted for the password once and the command retries.
+
 ## [0.0.20] - 2026-12-05
 
 ### Fixed

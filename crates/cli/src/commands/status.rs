@@ -17,7 +17,7 @@ use crate::CliError;
 /// ride along, so the host can compute the skew line and the
 /// compatibility advice itself.
 pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client = crate::commands::signin::open(data_dir).await?;
     let result = super::call_request(&mut client, super::status_request("status")).await?;
     if json {
         return Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()));

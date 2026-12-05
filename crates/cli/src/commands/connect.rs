@@ -1,19 +1,26 @@
-//! `connect`: sign this client in to a host, and forget it again.
+//! `connect`: register a host with this client, and forget it again.
 //!
-//! The password is never an argument — argv is visible in the process list and
-//! lands in shell history. It is prompted on the terminal, masked, exactly like
-//! `keys add` prompts for API keys. Production passes [`TerminalPrompt`]; tests
-//! pass a scripted one.
+//! Registration and sign-in are two acts. `connect <host:port>` says where
+//! this client points: the host must answer (the WebSocket upgrade is the
+//! proof) and the target is stored - no credential is involved. With a
+//! username it also signs in immediately, the one-shot first-run flow.
+//! `login` owns the sign-in on its own; `logout` ends the session.
 //!
-//! What the client stores is its own: the target (no secret) and the session
-//! (private). The two sentences this command composes are about those files,
-//! never about the host: everything else printed here is the host's own screen.
+//! The password is never an argument - argv is visible in the process list
+//! and lands in shell history. It is prompted on the terminal, masked,
+//! exactly like `keys add` prompts for API keys. Production passes
+//! [`TerminalPrompt`]; tests pass a scripted one.
+//!
+//! What the client stores is its own: the target and the account (no
+//! secret) and the session (private). The sentences this command composes
+//! are about those files, never about the host: everything else printed
+//! here is the host's own screen.
 
 use std::io::IsTerminal;
 use std::path::Path;
 
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::{BackendTarget, ScreenLine};
+use openbutler_protocol::{AccountFile, BackendTarget, ScreenLine};
 
 use crate::client::{Client, parse_address};
 use crate::remote::{self, StoredSession};
@@ -46,8 +53,9 @@ impl SecretPrompt for TerminalPrompt {
     }
 }
 
-/// Runs `connect`: sign in, store the backend, and print the host's own status
-/// screen — plus one line about the file this client just wrote.
+/// Runs `connect`: register the host, optionally sign in, and print the
+/// host's own status screen - plus one line about the files this client
+/// just wrote.
 pub async fn run(
     data_dir: &Path,
     target: Option<String>,
@@ -85,7 +93,7 @@ pub async fn run_with_source(
     if forget {
         let removed = remote::clear(data_dir).map_err(CliError::Backend)?;
         let text = if removed {
-            "This client no longer has a stored backend; commands use the local daemon."
+            "This client no longer has a stored backend, account or session; commands use the local daemon."
         } else {
             "This client had no stored backend."
         };
@@ -94,39 +102,72 @@ pub async fn run_with_source(
 
     let Some(target) = target else {
         return Err(CliError::Answer(format!(
-            "connect needs a host and port, e.g. openbutler connect 100.64.0.5:{} <username>",
+            "connect needs a host and port, e.g. openbutler connect 100.64.0.5:{}",
             openbutler_protocol::DEFAULT_LISTEN_PORT
         )));
     };
-    let Some(username) = username else {
-        return Err(CliError::Answer(
-            "connect needs the account username: openbutler connect <host:port> <username>"
-                .to_owned(),
-        ));
-    };
-    if !prompt.is_interactive() && !password_stdin {
+    let (host, port) = parse_address(&target)?;
+    let address = format!("{host}:{port}");
+    let device = device_label();
+
+    // The password guard runs before anything is written or dialed: a
+    // sign-in that cannot be prompted must not half-register either.
+    if username.is_some() && !prompt.is_interactive() && !password_stdin {
         return Err(CliError::Answer(TTY_REFUSAL.to_owned()));
     }
 
-    let (host, port) = parse_address(&target)?;
+    // Registration: the upgrade is the liveness proof - a host that does
+    // not answer never gets written down. The stored session survives an
+    // unchanged address and is dropped when the target moves (that token
+    // belongs to the old host).
+    let previous = remote::load_target(data_dir).map_err(CliError::Backend)?;
+    let connection = Client::dial_remote(&address, data_dir).await?;
+    drop(connection);
+    let saved = BackendTarget::new(host, port, device.clone(), stamp());
+    let moved = previous
+        .as_ref()
+        .is_some_and(|old| old.host != saved.host || old.port != saved.port);
+    remote::save_target(data_dir, &saved).map_err(CliError::Backend)?;
+    if moved {
+        remote::clear_session(data_dir).map_err(CliError::Backend)?;
+    }
+
+    let Some(username) = username else {
+        // Registration only: one line about this client's files, and the
+        // way in when there is no session to use.
+        let signed_in = remote::load_session(data_dir)
+            .map_err(CliError::Backend)?
+            .is_some();
+        let mut text = ui::info(&format!("This client now points at {address}."));
+        if !signed_in {
+            text.push('\n');
+            text.push_str(&ui::info(
+                "No session is stored; sign in with: openbutler login <username>",
+            ));
+        }
+        return Ok(text);
+    };
+
+    // The one-shot first run: registration plus sign-in in one command.
     let password = if password_stdin {
         crate::commands::user::read_password_line(source)?
     } else {
         prompt.ask("Password: ")?
     };
-    let device = device_label();
-    let address = format!("{host}:{port}");
 
     let mut client = Client::dial_remote(&address, data_dir).await?;
     let issued: LoginSuccess = client.login(&username, &password, &device).await?;
-
-    let target = BackendTarget::new(host, port, username.clone(), device, stamp());
-    let session = StoredSession {
-        session_id: issued.device_id,
-        token: issued.token,
-        expires_at: issued.expires_at,
-    };
-    remote::save(data_dir, &target, &session).map_err(CliError::Backend)?;
+    remote::save_session(
+        data_dir,
+        &StoredSession {
+            session_id: issued.device_id,
+            token: issued.token,
+            expires_at: issued.expires_at,
+        },
+    )
+    .map_err(CliError::Backend)?;
+    remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
+        .map_err(CliError::Backend)?;
 
     // The host's own screen proves the connection with nothing composed here.
     let request = super::status_request("status-after-connect");
@@ -147,14 +188,14 @@ pub async fn run_with_source(
         text.push('\n');
     }
     text.push_str(&ui::info(&format!(
-        "This client now uses {address} as {username} (undo: openbutler connect --forget)."
+        "This client now holds a session for {address} as {username} (undo: openbutler connect --forget)."
     )));
     Ok(text)
 }
 
 /// The client's own name for itself, sent as the `device` label. It is a
 /// display name for `device list`, never a credential.
-fn device_label() -> String {
+pub(crate) fn device_label() -> String {
     for name in ["COMPUTERNAME", "HOSTNAME"] {
         if let Ok(value) = std::env::var(name) {
             let trimmed = value.trim();
@@ -168,7 +209,7 @@ fn device_label() -> String {
 
 /// The client's own stamp for `savedAt` (informational, never trusted by the
 /// host).
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     chrono::Utc::now()
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()

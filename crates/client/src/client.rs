@@ -517,7 +517,6 @@ mod tests {
         let target = openbutler_protocol::BackendTarget::new(
             "100.64.0.5".to_owned(),
             50_000,
-            "owner".to_owned(),
             "laptop".to_owned(),
             "2026-11-27T09:00:00.000Z".to_owned(),
         );

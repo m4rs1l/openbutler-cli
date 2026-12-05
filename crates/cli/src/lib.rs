@@ -335,19 +335,30 @@ pub enum Command {
         #[arg(long, value_name = "PROVIDER/MODEL")]
         review_model: Option<String>,
     },
-    /// Sign in to a host, or forget the saved connection.
+    /// Register a host with this client; add a username to sign in at once.
     Connect {
         /// The host and port, e.g. 100.64.0.5:8317 (the pinned default door).
         target: Option<String>,
-        /// The account username.
+        /// The account username: with it, connect signs in immediately;
+        /// without it, connect only registers the host.
         username: Option<String>,
-        /// Forget the saved connection instead of signing in.
+        /// Forget the saved connection instead of registering.
         #[arg(long)]
         forget: bool,
         /// Read the password from the first line of stdin instead of prompting.
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Sign in to the registered host (the stored account unless named).
+    Login {
+        /// The account username; defaults to the stored account.
+        username: Option<String>,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Sign out of the host: revoke the session there and drop the local copy.
+    Logout,
     /// The admin account on this machine.
     Admin {
         #[command(subcommand)]
@@ -702,6 +713,11 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             )
             .await
         }
+        Command::Login {
+            username,
+            password_stdin,
+        } => commands::login::run(data_dir, username, password_stdin).await,
+        Command::Logout => commands::logout::run(data_dir).await,
         Command::Admin {
             command:
                 AdminCommand::Create {
