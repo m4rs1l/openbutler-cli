@@ -28,6 +28,8 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
     match command {
         // The account surface and the host maintenance surface.
         "admin" | "user" => Some("users.manage"),
+        // The caller's own device sessions: every account holds `self`.
+        "device" => Some("self"),
         "keys" => Some("keys.manage"),
         "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
         // The operational log, the ledgers and the audit chain.

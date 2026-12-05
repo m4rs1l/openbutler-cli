@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unless named) and `openbutler logout` revokes the session on the host
   and drops the local copy, keeping the registration and the account for
   the next sign-in.
+- `openbutler device list` shows this account's own device sessions and
+  `openbutler device revoke <id>` revokes one of them - the stolen-token
+  recovery a user runs from any device they still hold. The host
+  composes every line; the client only sends the ask (the host refuses
+  another account's sessions on the `self` key).
 
 ### Changed
 

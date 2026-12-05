@@ -10,6 +10,7 @@ pub mod backup;
 pub mod config;
 pub mod connect;
 pub mod daemon;
+pub mod device;
 pub mod info;
 pub mod keys;
 pub mod ledger;

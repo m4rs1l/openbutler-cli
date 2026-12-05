@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
-    ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, EventsCommand,
+    ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
     NotificationsCommand, OnOff, SessionsCommand, UserCommand, execute,
 };
 use openbutler_protocol::{
@@ -4006,5 +4006,85 @@ async fn user_remove_prints_the_hosts_sentence_and_sends_the_username() {
     assert_eq!(requests[0]["action"], "user.remove");
     assert_eq!(requests[0]["payload"]["username"], json!("alice"));
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// -------------------------------------------------------- device (E)
+
+#[tokio::test]
+async fn device_list_prints_the_hosts_screen() {
+    let dir = unique_dir("device-list");
+    let seen: Arc<std::sync::Mutex<Option<Value>>> = Arc::new(std::sync::Mutex::new(None));
+    let captured = seen.clone();
+    let responder: Responder = Arc::new(move |request: &DaemonRequest| {
+        match request.action.as_str() {
+            "device.list" => {
+                *captured.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+                success(
+                    request,
+                    json!({ "lines": [
+                    { "tone": "plain", "text": "\u{2500}\u{2500} This device's sessions \u{2500}\u{2500}" },
+                    { "tone": "info", "text": "dev-ABC12345 (ZXSMIND) - since 2026-12-06T00:00:00Z" }
+                ] }),
+                )
+            }
+            other => panic!("unexpected action {other}"),
+        }
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Device {
+            command: DeviceCommand::List,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        text,
+        "\u{2500}\u{2500} This device's sessions \u{2500}\u{2500}\n\u{b7} dev-ABC12345 (ZXSMIND) - since 2026-12-06T00:00:00Z"
+    );
+    assert_eq!(seen.lock().unwrap().clone(), Some(with_identity(json!({}))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn device_revoke_sends_the_session_id() {
+    let dir = unique_dir("device-revoke");
+    let seen: Arc<std::sync::Mutex<Option<Value>>> = Arc::new(std::sync::Mutex::new(None));
+    let captured = seen.clone();
+    let responder: Responder =
+        Arc::new(
+            move |request: &DaemonRequest| match request.action.as_str() {
+                "device.revoke" => {
+                    *captured.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+                    success(
+                        request,
+                        json!({ "lines": [
+                    { "tone": "info", "text": "dev-ABC12345 revoked." }
+                ] }),
+                    )
+                }
+                other => panic!("unexpected action {other}"),
+            },
+        );
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Device {
+            command: DeviceCommand::Revoke {
+                id: "dev-ABC12345".to_owned(),
+            },
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "\u{b7} dev-ABC12345 revoked.");
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({ "sessionId": "dev-ABC12345" })))
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

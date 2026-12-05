@@ -383,6 +383,11 @@ pub enum Command {
     },
     /// Sign out of the host: revoke the session there and drop the local copy.
     Logout,
+    /// This account's device sessions: who signed in, and the door out of one.
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommand,
+    },
     /// The admin account on this machine.
     Admin {
         #[command(subcommand)]
@@ -405,6 +410,18 @@ pub enum ConfigCommand {
 pub enum OnOff {
     On,
     Off,
+}
+
+/// `openbutler device` subcommands: this account's own sessions.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum DeviceCommand {
+    /// List this account's device sessions.
+    List,
+    /// Revoke one device session by its id.
+    Revoke {
+        /// The session id (dev-…), printed by `openbutler device list`.
+        id: String,
+    },
 }
 
 /// `openbutler notifications` subcommands: the mark-read half.
@@ -748,6 +765,10 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             password_stdin,
         } => commands::login::run(data_dir, username, password_stdin).await,
         Command::Logout => commands::logout::run(data_dir).await,
+        Command::Device { command } => match command {
+            DeviceCommand::List => commands::device::list(data_dir).await,
+            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
+        },
         Command::Admin {
             command:
                 AdminCommand::Create {
@@ -972,7 +993,9 @@ fn run_surface() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod install_tests {
-    use super::{AdminCommand, Cli, Command, DaemonCommand, NotificationsCommand, UserCommand};
+    use super::{
+        AdminCommand, Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand, UserCommand,
+    };
     use clap::Parser;
 
     /// The workspace forbids expect, tests included: a failed parse panics
@@ -1069,6 +1092,24 @@ mod install_tests {
                 command: Some(DaemonCommand::Uninstall { purge: false }),
             }) => {}
             _ => panic!("expected daemon uninstall"),
+        }
+    }
+
+    /// The device family parses both ways: the list, and a revoke that
+    /// takes the id `device list` prints.
+    #[test]
+    fn device_list_and_revoke_parse() {
+        match parse(&["openbutler", "device", "list"]).command {
+            Some(Command::Device {
+                command: DeviceCommand::List,
+            }) => {}
+            other => panic!("expected device list, got {other:?}"),
+        }
+        match parse(&["openbutler", "device", "revoke", "dev-ABC12345"]).command {
+            Some(Command::Device {
+                command: DeviceCommand::Revoke { id },
+            }) => assert_eq!(id, "dev-ABC12345"),
+            other => panic!("expected device revoke, got {other:?}"),
         }
     }
 
