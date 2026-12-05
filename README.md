@@ -75,7 +75,7 @@ openbutler connect --forget                   # back to the local host
 
 | Command | What it does |
 |---|---|
-| `status` | The host's report and screen |
+| `info [status]` | The host's report: build, state, session, attached clients |
 | `sessions [search "<keywords>"] [prune --older-than <window>]` | Saved sessions, transcript search, or retention |
 | `run <request>` | One request, streamed to the terminal |
 | `tui` | Interactive session |
@@ -93,7 +93,9 @@ openbutler connect --forget                   # back to the local host
 | `setup` | First-run wizard (interactive) |
 | `admin create <username> [--password-stdin]` | The account that signs devices in |
 | `user list \| add <name> [--role …] \| remove <name> \| disable <name> \| enable <name>` | The host's account directory and its lifecycle (admin surface) |
-| `connect <host:port> <username> [--password-stdin]` | Sign this client in to a host, `--forget` to drop it |
+| `device list \| revoke <id>` | This account's own device sessions, and the door out of one |
+| `connect <host:port>` | Register a host for this client; `--forget` drops it |
+| `login [username]`, `logout` | Sign in with the password, or revoke the session on the host |
 | `--list-models [--filter <term>] [--limit <n>] [--provider <id>]` | Models a tool-using turn can run on |
 | `skills` | The global Agent Skills table |
 | `mcp [list\|add\|remove]` | The global MCP server manager |
