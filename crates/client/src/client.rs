@@ -81,6 +81,15 @@ pub enum ClientError {
     Address(String),
 }
 
+/// One sentence for a registered host that does not answer. Every verb
+/// that dials a stored backend says exactly this - the connection rule's
+/// own words, so the surface never invents a second version.
+pub fn unreachable_sentence(endpoint: &str) -> String {
+    format!(
+        "The registered host at {endpoint} is not answering. Bring it back with `openbutler restart`."
+    )
+}
+
 /// The sentence for a refused connection. The data directory belongs only
 /// to a local pipe (it is where the door file lives); a remote endpoint is
 /// some other machine, and its directory is not this client's to name.
@@ -89,7 +98,7 @@ fn display_unreachable(endpoint: &str, data_dir: &Option<String>) -> String {
         Some(directory) => format!(
             "cannot connect to the daemon at {endpoint} — is it running? (data dir: {directory})"
         ),
-        None => format!("cannot connect to the daemon at {endpoint} — is it running?"),
+        None => unreachable_sentence(endpoint),
     }
 }
 
@@ -529,8 +538,12 @@ mod tests {
             "the local directory does not belong in a remote refusal: {remote}"
         );
         assert!(
-            remote.contains("100.64.0.9:45280 — is it running?"),
-            "{remote}"
+            remote.contains("100.64.0.9:45280 is not answering"),
+            "the registered-host sentence: {remote}"
+        );
+        assert!(
+            remote.contains("openbutler restart"),
+            "the refusal names the way back: {remote}"
         );
         let local = display_unreachable(
             "\\\\.\\pipe\\openbutler",

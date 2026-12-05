@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- One sentence for a host that does not answer: the registered-host
+  refusal is shared by the connection rule and by every verb that dials
+  the stored backend directly, so the surface no longer says two
+  different things about the same dead host.
+
 ## [0.0.19] - 2026-12-04
 
 ### Fixed

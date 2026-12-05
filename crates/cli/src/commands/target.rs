@@ -53,9 +53,8 @@ pub async fn connect_for(data_dir: &Path, action: &str) -> Result<Client, CliErr
                 // says where the host is.
                 return Err(registration_refusal());
             }
-            Err(CliError::Answer(format!(
-                "The registered host at {endpoint} is not answering. \
-                 Bring it back with `openbutler restart`."
+            Err(CliError::Answer(openbutler_client::unreachable_sentence(
+                &endpoint,
             )))
         }
         Err(ClientError::Unreachable { .. }) => {
