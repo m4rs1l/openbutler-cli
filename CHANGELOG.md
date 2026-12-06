@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A registered target on this machine is reached through the machine's
+  own pipe when this client holds no session: the local operator's
+  identity carries authority there (the way a local socket does in
+  every host product), so a fresh install creates its first account
+  without a sign-in loop. A remote target keeps the sign-in refusal -
+  never an answer from a different host than the owner registered -
+  and `approve` now resolves its connection through the same router
+  as every other verb, so one state means one sentence.
+
 ### Removed
 
 - `admin create` is gone: account creation is one surface. `user add

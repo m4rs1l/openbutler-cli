@@ -19,7 +19,7 @@ struct Answer {
 
 /// Asks the host and prints its lines.
 pub async fn run(data_dir: &Path, index: Option<u32>) -> Result<String, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client = crate::commands::target::connect_for(data_dir, "auto_review.approve").await?;
     let mut fields: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(index) = index {
         fields.push(("index", serde_json::Value::from(index)));

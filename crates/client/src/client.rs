@@ -193,6 +193,19 @@ impl Client {
     /// Dials the stored backend when there is one, otherwise the derived
     /// local endpoint.
     pub async fn connect(data_dir: &Path) -> Result<Self, ClientError> {
+        // The door a registered target answers on: with no session to
+        // present, this machine's own pipe carries the machine's
+        // identity - the local operator's authority, the way a local
+        // socket does in every host product - so a fresh install can
+        // create its first account without a sign-in loop. Anywhere
+        // else keeps the remote route: never an answer from a
+        // different host than the owner registered.
+        if let Ok(Some(target)) = crate::remote::load_target(data_dir) {
+            let session = crate::remote::load_session(data_dir).ok().flatten();
+            if uses_local_door(&target, session.as_ref()) {
+                return Self::connect_local(data_dir).await;
+            }
+        }
         match crate::remote::load(data_dir).map_err(ClientError::Backend)? {
             None => Self::connect_local(data_dir).await,
             Some(stored) => {
@@ -520,9 +533,66 @@ async fn dial(resolved: &ResolvedEndpoint) -> std::io::Result<Stream> {
     Stream::connect(resolved.socket_name()).await
 }
 
+/// The door a registered target answers on when this client presents no
+/// session: this machine's own pipe for this machine (the machine
+/// identity the host trusts without a session), the remote route
+/// anywhere else - a stored session never changes the route it was
+/// issued for.
+fn uses_local_door(
+    target: &openbutler_protocol::BackendTarget,
+    session: Option<&crate::remote::StoredSession>,
+) -> bool {
+    session.is_none() && is_this_machine(&target.host)
+}
+
+/// Whether `host` names this machine: a loopback address or
+/// `localhost` in any case.
+fn is_this_machine(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sessionless bootstrap door: this machine answers on the pipe,
+    /// anywhere else keeps the remote route, and a stored session never
+    /// leaves the route it was issued for.
+    #[test]
+    fn only_a_sessionless_registration_on_this_machine_opens_the_local_door() {
+        let at = |host: &str| {
+            openbutler_protocol::BackendTarget::new(
+                host.to_owned(),
+                8317,
+                "pc".to_owned(),
+                "2026-12-06T00:00:00.000Z".to_owned(),
+            )
+        };
+        let session = crate::remote::StoredSession {
+            session_id: "ses-TEST0000001".to_owned(),
+            token: "obt_test".to_owned(),
+            expires_at: "2026-12-07T00:00:00.000Z".to_owned(),
+        };
+        for host in ["127.0.0.1", "127.9.9.9", "::1", "localhost", "LOCALHOST"] {
+            assert!(
+                uses_local_door(&at(host), None),
+                "{host} without a session is this machine's door"
+            );
+            assert!(
+                !uses_local_door(&at(host), Some(&session)),
+                "{host} with a session keeps its route"
+            );
+        }
+        for host in ["100.64.0.5", "192.168.1.10", "example.com"] {
+            assert!(
+                !uses_local_door(&at(host), None),
+                "{host} is elsewhere, session or not"
+            );
+        }
+    }
 
     #[test]
     fn request_deadlines_follow_the_protocol_matrix() {

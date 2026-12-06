@@ -355,14 +355,40 @@ async fn forget_removes_both_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A half-stored backend is routed, never ignored: a target on this
+/// machine with no session answers on the machine's own door (the pipe,
+/// where the machine identity needs no session), and a remote target
+/// with no session is still the sign-in refusal - never an answer from
+/// a different host than the owner registered.
 #[tokio::test]
-async fn a_half_stored_backend_is_refused_not_ignored() {
-    let dir = unique_dir("half");
-    let (addr, _seen) = serve(0).await;
+async fn a_half_stored_backend_is_routed_not_ignored() {
+    // Loopback: honored through the pipe; with no host running the
+    // screen says so instead of demanding a sign-in.
+    let dir = unique_dir("half-local");
     let target = BackendTarget::new(
-        addr.ip().to_string(),
-        addr.port(),
-        "laptop",
+        "127.0.0.1".to_owned(),
+        50_000,
+        "laptop".to_owned(),
+        "2026-11-27T09:00:00.000Z",
+    );
+    std::fs::write(
+        dir.join(remote::BACKEND_FILE),
+        serde_json::to_string(&target).unwrap(),
+    )
+    .unwrap();
+
+    let text = execute(Command::Info { json: false }, &dir)
+        .await
+        .expect("the machine's own door answers");
+    assert!(text.contains("no host is running"), "{text}");
+
+    // Remote: the session is missing where it can only come from a
+    // sign-in, so the refusal names the sign-in.
+    let dir = unique_dir("half-remote");
+    let target = BackendTarget::new(
+        "100.64.0.5".to_owned(),
+        50_000,
+        "laptop".to_owned(),
         "2026-11-27T09:00:00.000Z",
     );
     std::fs::write(
@@ -373,7 +399,7 @@ async fn a_half_stored_backend_is_refused_not_ignored() {
 
     let error = execute(Command::Info { json: false }, &dir)
         .await
-        .expect_err("a target without a credential must not be used");
+        .expect_err("a remote target without a credential must not be used");
     let message = error.to_string();
     assert!(
         message.contains("signed out") && message.contains("openbutler login"),
