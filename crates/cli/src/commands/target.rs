@@ -114,14 +114,12 @@ mod tests {
                 "{action} belongs to the backend"
             );
         }
-        for action in ["daemon.install", "admin.create"] {
-            let entry = openbutler_protocol::find(action).expect("declared");
-            assert_eq!(
-                entry.exposure,
-                Exposure::Local,
-                "{action} belongs to this machine"
-            );
-        }
+        let entry = openbutler_protocol::find("daemon.install").expect("declared");
+        assert_eq!(
+            entry.exposure,
+            Exposure::Local,
+            "daemon.install belongs to this machine"
+        );
     }
 
     /// An undeclared name is refused here, before any dial.

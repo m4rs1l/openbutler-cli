@@ -80,7 +80,7 @@ pub async fn run(
 
 /// [`run`] with the piped-password source handed in, so a test drives both
 /// password paths without the process stdin (the product passes the real
-/// stdin; `admin create` follows the same split).
+/// stdin; `user add` follows the same split).
 pub async fn run_with_source(
     data_dir: &Path,
     target: Option<String>,

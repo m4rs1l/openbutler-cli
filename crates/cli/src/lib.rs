@@ -388,11 +388,6 @@ pub enum Command {
         #[command(subcommand)]
         command: DeviceCommand,
     },
-    /// The admin account on this machine.
-    Admin {
-        #[command(subcommand)]
-        command: AdminCommand,
-    },
 }
 
 /// `openbutler config` subcommands; bare `config` prints the report.
@@ -419,7 +414,7 @@ pub enum DeviceCommand {
     List,
     /// Revoke one device session by its id.
     Revoke {
-        /// The session id (dev-…), printed by `openbutler device list`.
+        /// The session id printed by `openbutler device list`.
         id: String,
     },
 }
@@ -482,19 +477,6 @@ pub enum KeysCommand {
     Remove {
         /// The provider id.
         provider: String,
-    },
-}
-
-#[derive(Debug, Clone, clap::Subcommand)]
-pub enum AdminCommand {
-    /// Create the admin account (masked prompts; needs a terminal).
-    Create {
-        /// The account username.
-        username: String,
-        /// Read the password from the first line of standard input instead of
-        /// prompting twice, so a script can provision the account without a tty.
-        #[arg(long)]
-        password_stdin: bool,
     },
 }
 
@@ -769,22 +751,6 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             DeviceCommand::List => commands::device::list(data_dir).await,
             DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
         },
-        Command::Admin {
-            command:
-                AdminCommand::Create {
-                    username,
-                    password_stdin,
-                },
-        } => {
-            if password_stdin {
-                let stdin = std::io::stdin();
-                let mut source = stdin.lock();
-                commands::admin::create_from_stdin(data_dir, &username, &mut source).await
-            } else {
-                commands::admin::create(data_dir, &username, &mut commands::connect::TerminalPrompt)
-                    .await
-            }
-        }
         // The buffered path (tests and callers without a terminal); the
         // binary streams a run straight to the real stdio.
         Command::Run { request } => {
@@ -993,9 +959,7 @@ fn run_surface() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod install_tests {
-    use super::{
-        AdminCommand, Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand, UserCommand,
-    };
+    use super::{Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand, UserCommand};
     use clap::Parser;
 
     /// The workspace forbids expect, tests included: a failed parse panics
@@ -1007,20 +971,17 @@ mod install_tests {
         }
     }
 
+    /// The removal is pinned by absence: the old `admin` command must not
+    /// parse — account creation is `user add` now, one surface.
     #[test]
-    fn admin_create_reads_the_password_from_stdin_when_asked() {
-        match parse(&["openbutler", "admin", "create", "owner"]).command {
-            Some(Command::Admin {
-                command: AdminCommand::Create { password_stdin, .. },
-            }) => assert!(!password_stdin, "the default is still the terminal prompt"),
-            _ => panic!("expected admin create"),
-        }
-        match parse(&["openbutler", "admin", "create", "owner", "--password-stdin"]).command {
-            Some(Command::Admin {
-                command: AdminCommand::Create { password_stdin, .. },
-            }) => assert!(password_stdin, "the flag turns the prompt off"),
-            _ => panic!("expected admin create"),
-        }
+    fn admin_command_is_gone() {
+        use clap::Parser;
+        let error = match Cli::try_parse_from(["openbutler", "admin", "create", "owner"]) {
+            Ok(_) => panic!("`admin create` was removed; `user add` owns account creation"),
+            Err(error) => error,
+        };
+        let text = error.to_string();
+        assert!(text.contains("unrecognized subcommand"), "{text}");
     }
 
     /// The removal is pinned by absence: the old `logs` command must not

@@ -4,7 +4,8 @@
 //! roles, the last admin, session revocation) and composes every sentence;
 //! this client asks and prints what came back. The password never travels
 //! as an argument: a terminal prompts twice and compares, `--password-stdin`
-//! reads one line — the same collection `admin create` performs.
+//! reads one line — collected before any dial, so a refusal costs no
+//! connection.
 
 use std::io::BufRead;
 use std::path::Path;
@@ -60,41 +61,29 @@ pub enum Action {
     },
 }
 
-/// Runs one account action through the host. A quiet local pipe starts the
-/// host first: account management belongs to a daemon that should be
-/// running anyway.
+/// Runs one account action through the host.
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    // One rule for the whole verb family: every `user.*` action belongs
-    // to the backend (the protocol's exposure), so the connection dials
-    // the registered host and never starts one here.
-    let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
     match args.action {
+        Action::Add { username, role } => {
+            if args.password_stdin {
+                add_from_stdin(data_dir, &username, &role, &mut std::io::stdin().lock()).await
+            } else {
+                add(data_dir, &username, &role, &mut TerminalPrompt).await
+            }
+        }
         Action::List => {
+            // One rule for the whole verb family: every `user.*` action
+            // belongs to the backend (the protocol's exposure), so the
+            // connection dials the registered host and never starts one.
+            let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
             let result = commands::daemon::call_fields(&mut client, "user.list", vec![]).await?;
             to_pretty(
                 &result,
                 "The account directory answer could not be encoded.",
             )
         }
-        Action::Add { username, role } => {
-            let password = if args.password_stdin {
-                read_password_line(&mut std::io::stdin().lock())?
-            } else {
-                collect_password(&mut TerminalPrompt, &username)?
-            };
-            let result = commands::daemon::call_fields(
-                &mut client,
-                "user.add",
-                vec![
-                    ("username", json!(username)),
-                    ("password", json!(password)),
-                    ("role", json!(role)),
-                ],
-            )
-            .await?;
-            host_lines(&result)
-        }
         Action::Remove { username } => {
+            let mut client = crate::commands::target::connect_for(data_dir, "user.remove").await?;
             let result = commands::daemon::call_fields(
                 &mut client,
                 "user.remove",
@@ -104,6 +93,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Disable { username } => {
+            let mut client = crate::commands::target::connect_for(data_dir, "user.disable").await?;
             let result = commands::daemon::call_fields(
                 &mut client,
                 "user.disable",
@@ -113,6 +103,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Enable { username } => {
+            let mut client = crate::commands::target::connect_for(data_dir, "user.enable").await?;
             let result = commands::daemon::call_fields(
                 &mut client,
                 "user.enable",
@@ -124,8 +115,54 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
     }
 }
 
+/// Adds an account under a role through a terminal prompt: the two
+/// prompts agree before any dial, so a refusal costs no connection.
+pub async fn add(
+    data_dir: &Path,
+    username: &str,
+    role: &str,
+    prompt: &mut dyn SecretPrompt,
+) -> Result<String, CliError> {
+    let password = collect_password(prompt, username)?;
+    send_add(data_dir, username, &password, role).await
+}
+
+/// Adds an account under a role from the first line of `source`, so a
+/// caller without a terminal can provision an account. The line is read
+/// before any dial for the same reason.
+pub async fn add_from_stdin(
+    data_dir: &Path,
+    username: &str,
+    role: &str,
+    source: &mut dyn BufRead,
+) -> Result<String, CliError> {
+    let password = read_password_line(source)?;
+    send_add(data_dir, username, &password, role).await
+}
+
+/// One `user.add` ask once the password exists.
+async fn send_add(
+    data_dir: &Path,
+    username: &str,
+    password: &str,
+    role: &str,
+) -> Result<String, CliError> {
+    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
+    let result = commands::daemon::call_fields(
+        &mut client,
+        "user.add",
+        vec![
+            ("username", json!(username)),
+            ("password", json!(password)),
+            ("role", json!(role)),
+        ],
+    )
+    .await?;
+    host_lines(&result)
+}
+
 /// The two prompts on a terminal, compared before they leave it. Split out
-/// so a test drives it through the trait, exactly like `admin create`.
+/// so a test drives it through the trait.
 pub fn collect_password(prompt: &mut dyn SecretPrompt, username: &str) -> Result<String, CliError> {
     if !prompt.is_interactive() {
         return Err(CliError::Answer(TTY_REFUSAL.to_owned()));

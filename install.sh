@@ -192,7 +192,7 @@ if [ "$modify_path" = "yes" ]; then
   say "Open a new terminal (or source your profile) so openbutler is on PATH."
 fi
 if [ -x "$BIN/openbutlerd" ]; then
-  say "Next: the daemon is on this machine - create its account with: openbutler admin create <username>"
+  say "Next: the daemon is on this machine - create its account with: openbutler user add <username>"
   say "No connect is needed here: local commands reach the daemon over its pipe."
 else
   say "Next: point at a host on another machine: openbutler connect <host>:<port> <username>"

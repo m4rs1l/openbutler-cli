@@ -3056,7 +3056,7 @@ async fn mcp_refuses_an_unknown_subcommand() {
     assert_eq!(error.to_string(), "Usage: openbutler mcp [list|add|remove]");
 }
 
-// --- admin create ------------------------------------------------------------
+// --- user add ---------------------------------------------------------------
 
 /// Answers from a script and claims a terminal, so the masked prompts stay
 /// exercised without a real tty.
@@ -3073,10 +3073,10 @@ impl openbutler_cli::commands::connect::SecretPrompt for ScriptedPrompt {
 }
 
 #[tokio::test]
-async fn admin_create_sends_the_payload_and_prints_only_the_host_line() {
-    let dir = unique_dir("admin-create");
+async fn user_add_sends_the_payload_and_prints_only_the_host_line() {
+    let dir = unique_dir("user-add");
     let responder: Responder = Arc::new(|request| {
-        assert_eq!(request.action, "admin.create");
+        assert_eq!(request.action, "user.add");
         assert_eq!(
             request.get("username").and_then(Value::as_str),
             Some("owner")
@@ -3086,13 +3086,15 @@ async fn admin_create_sends_the_payload_and_prints_only_the_host_line() {
             Some("correct horse battery"),
             "the password reaches the host as the terminal typed it"
         );
+        assert_eq!(request.get("role").and_then(Value::as_str), Some("member"));
         DaemonResponse::Success {
             version: DAEMON_PROTOCOL_VERSION,
             id: request.id.clone(),
             ok: true,
             result: json!({
                 "username": "owner",
-                "lines": [{ "tone": "success", "text": "Admin account owner created." }]
+                "role": "member",
+                "lines": [{ "tone": "success", "text": "Account owner added with the member role." }]
             }),
         }
     });
@@ -3101,11 +3103,11 @@ async fn admin_create_sends_the_payload_and_prints_only_the_host_line() {
         "correct horse battery".to_owned(),
         "correct horse battery".to_owned(),
     ]);
-    let text = openbutler_cli::commands::admin::create(&dir, "owner", &mut prompt)
+    let text = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
         .await
-        .expect("create succeeds");
+        .expect("add succeeds");
     assert_eq!(
-        text, "✔ Admin account owner created.",
+        text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
     );
 
@@ -3113,18 +3115,20 @@ async fn admin_create_sends_the_payload_and_prints_only_the_host_line() {
 }
 
 #[tokio::test]
-async fn admin_create_refuses_a_mismatch_before_anything_is_sent() {
-    let dir = unique_dir("admin-mismatch");
+async fn user_add_refuses_a_mismatch_before_anything_is_sent() {
+    let dir = unique_dir("user-add-mismatch");
+    // No listener: a refusal must land before any dial, so the missing
+    // socket would surface as a connect error if the order were wrong.
     let mut prompt = ScriptedPrompt(vec![
         "correct horse battery".to_owned(),
         "something else".to_owned(),
     ]);
-    let error = openbutler_cli::commands::admin::create(&dir, "owner", &mut prompt)
+    let error = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
         .await
         .expect_err("the two prompts must agree");
     assert_eq!(
         error.to_string(),
-        openbutler_cli::commands::admin::MISMATCH,
+        openbutler_cli::commands::user::MISMATCH,
         "the confirmation never leaves the terminal"
     );
 
@@ -3132,10 +3136,10 @@ async fn admin_create_refuses_a_mismatch_before_anything_is_sent() {
 }
 
 #[tokio::test]
-async fn admin_create_reads_one_line_from_stdin_and_keeps_inner_spaces() {
-    let dir = unique_dir("admin-stdin");
+async fn user_add_reads_one_line_from_stdin_and_keeps_inner_spaces() {
+    let dir = unique_dir("user-add-stdin");
     let responder: Responder = Arc::new(|request| {
-        assert_eq!(request.action, "admin.create");
+        assert_eq!(request.action, "user.add");
         assert_eq!(
             request.get("username").and_then(Value::as_str),
             Some("owner")
@@ -3145,24 +3149,25 @@ async fn admin_create_reads_one_line_from_stdin_and_keeps_inner_spaces() {
             Some("  correct horse battery  "),
             "only the line ending is trimmed, so a password may keep its spaces"
         );
+        assert_eq!(request.get("role").and_then(Value::as_str), Some("member"));
         DaemonResponse::Success {
             version: DAEMON_PROTOCOL_VERSION,
             id: request.id.clone(),
             ok: true,
             result: json!({
                 "username": "owner",
-                "lines": [{ "tone": "success", "text": "Admin account owner created." }]
+                "role": "member",
+                "lines": [{ "tone": "success", "text": "Account owner added with the member role." }]
             }),
         }
     });
     let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("  correct horse battery  \r\n");
-    let text = openbutler_cli::commands::admin::create_from_stdin(&dir, "owner", &mut source)
+    let text = openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
         .await
-        .expect("create succeeds");
+        .expect("add succeeds");
     assert_eq!(
-        text,
-        openbutler_cli::ui::success("Admin account owner created."),
+        text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
     );
 
@@ -3170,17 +3175,18 @@ async fn admin_create_reads_one_line_from_stdin_and_keeps_inner_spaces() {
 }
 
 #[tokio::test]
-async fn admin_create_refuses_empty_stdin_before_anything_is_sent() {
-    let dir = unique_dir("admin-stdin-empty");
+async fn user_add_refuses_empty_stdin_before_anything_is_sent() {
+    let dir = unique_dir("user-add-stdin-empty");
     // No listener: a refusal must land before any dial, so the missing socket
     // would surface as a connect error if the order were wrong.
     let mut source = std::io::Cursor::new("\r\n");
-    let error = openbutler_cli::commands::admin::create_from_stdin(&dir, "owner", &mut source)
-        .await
-        .expect_err("an empty line is not a password");
+    let error =
+        openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
+            .await
+            .expect_err("an empty line is not a password");
     assert_eq!(
         error.to_string(),
-        openbutler_cli::commands::admin::NO_STDIN_PASSWORD
+        openbutler_cli::commands::user::NO_STDIN_PASSWORD
     );
 
     let _ = std::fs::remove_dir_all(&dir);

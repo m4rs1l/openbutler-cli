@@ -56,7 +56,7 @@ Local host, first run:
 
 ```sh
 openbutler daemon start                 # starts openbutlerd next to this binary
-openbutler admin create <username>      # the account remote devices sign in with
+openbutler user add <username>              # the account remote devices sign in with
 openbutler status
 openbutler run "say hello"              # one request, streamed, exits
 openbutler tui                          # interactive session
@@ -91,7 +91,6 @@ openbutler connect --forget                   # back to the local host
 | `events`, `actions` | The durable ledgers, with `retry` and `prune` |
 | `config` | Providers, default model, readiness |
 | `setup` | First-run wizard (interactive) |
-| `admin create <username> [--password-stdin]` | The account that signs devices in |
 | `user list \| add <name> [--role …] \| remove <name> \| disable <name> \| enable <name>` | The host's account directory and its lifecycle (admin surface) |
 | `device list \| revoke <id>` | This account's own device sessions, and the door out of one |
 | `connect <host:port>` | Register a host for this client; `--forget` drops it |
