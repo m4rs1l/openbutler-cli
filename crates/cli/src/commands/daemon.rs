@@ -131,11 +131,15 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
 async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
     let mut plane = match crate::client::Client::connect_control_plane(data_dir).await {
         Ok(plane) => plane,
-        Err(error) => {
+        // The restart advice belongs to a command that has not tried
+        // yet; this one already did, so the sentence names both dead
+        // doors and the real recovery instead of looping back here.
+        Err(ClientError::Unreachable { endpoint, .. }) => {
             return Err(CliError::Stop(format!(
-                "The host is not answering and its control plane is unreachable ({error})."
+                "The host is not answering and its control plane at {endpoint} is unreachable. Start the host on its machine, then try again."
             )));
         }
+        Err(error) => return Err(CliError::Client(error)),
     };
     let answer = call_on(
         &mut plane,

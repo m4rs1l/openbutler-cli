@@ -4180,3 +4180,55 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ------------------------------------------- restart, both doors dead
+
+/// The restart advice belongs to a command that has not tried yet: with
+/// both doors dead the sentence names the recovery (start the host on
+/// its machine) and never loops back to `restart` itself.
+#[tokio::test]
+async fn restart_with_two_dead_doors_advises_starting_not_restarting() {
+    let dir = unique_dir("restart-dead");
+    std::fs::write(
+        dir.join("backend.json"),
+        serde_json::to_vec(&openbutler_protocol::BackendTarget::new(
+            "127.0.0.1".to_owned(),
+            50_001,
+            "pc".to_owned(),
+            "2026-12-06T00:00:00.000Z".to_owned(),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("credential.json"),
+        serde_json::to_vec(&json!({
+            "sessionId": "ses-TEST0000001",
+            "token": "obt_test",
+            "expiresAt": "2099-01-01T00:00:00.000Z",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Nothing listens on the host door or the plane: both dials refuse
+    // immediately on loopback.
+    let error = execute(Command::Restart, &dir)
+        .await
+        .expect_err("both doors are dead");
+    let message = error.to_string();
+    assert!(
+        message.contains("control plane at 127.0.0.1:8318 is unreachable"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Start the host on its machine"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("Bring it back with"),
+        "the advice must not loop back to restart: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
