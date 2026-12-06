@@ -117,6 +117,12 @@ fn serve(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
     let openbutler_protocol::endpoint::Endpoint::UnixSocket(path) = path else {
         panic!("posix endpoint must be a unix socket");
     };
+    // A unix socket file outlives its listener: the first connection in
+    // this directory closes, its file stays, and the second bind answers
+    // AddrInUse. Only this fixture rebinds the same path (one test, two
+    // connections, the first listener awaited), so clearing the stale
+    // file before the bind is safe here.
+    let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
