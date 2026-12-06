@@ -703,7 +703,7 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
         }
         return Err(CliError::Start(format!(
             "No host is running and no local daemon executable sits next to {} (looked for {}). \
-             Install a host with `openbutler daemon install`, or connect to one with \
+             Install a host with `openbutler daemon enable`, or connect to one with \
              `openbutler connect <address> <user>`.",
             current.display(),
             sibling.display()
@@ -711,7 +711,7 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
     }
     Err(CliError::Start(
         "No host is running and no local daemon executable could be located. \
-         Install a host with `openbutler daemon install`, or connect to one with \
+         Install a host with `openbutler daemon enable`, or connect to one with \
          `openbutler connect <address> <user>`."
             .to_owned(),
     ))
@@ -785,13 +785,13 @@ async fn status_report(data_dir: &Path) -> Result<openbutler_protocol::DaemonSta
 
 /// Registers the login entry that starts the host at sign-in.
 ///
-/// The machine change is the host's (`daemon.install`): this client asks
+/// The machine change is the host's (`daemon.enable`): this client asks
 /// over the local pipe and prints the sentence the host answers. A quiet
 /// pipe means the host is down, so it is started first - the entry being
 /// registered is exactly the process that should be running anyway.
-pub async fn install(data_dir: &Path) -> Result<String, CliError> {
-    let result = ask_live(data_dir, "daemon.install").await?;
-    sentence_of(result, "daemon.install")
+pub async fn enable(data_dir: &Path) -> Result<String, CliError> {
+    let result = ask_live(data_dir, "daemon.enable").await?;
+    sentence_of(result, "daemon.enable")
 }
 
 /// Removes the login entry. Idempotent: nothing to remove is still success,
@@ -808,7 +808,7 @@ pub async fn uninstall(data_dir: &Path, purge: bool) -> Result<String, CliError>
         ));
     }
     let result = crate::uninstall::plane_uninstall(data_dir).await?;
-    let sentence = sentence_of(result, "daemon.uninstall")?;
+    let sentence = sentence_of(result, "daemon.disable")?;
     let mut lines = vec![sentence];
     lines.extend(crate::uninstall::remove_files(data_dir, purge)?);
     Ok(lines.join("\n"))

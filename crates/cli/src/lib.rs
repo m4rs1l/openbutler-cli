@@ -514,7 +514,7 @@ pub enum DaemonCommand {
         no_listen: bool,
     },
     /// Start the host automatically at sign-in.
-    Install,
+    Enable,
     /// Remove this machine's login entry and program files.
     Uninstall {
         /// Also remove the data directory (memories, sessions, settings).
@@ -548,7 +548,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             DaemonCommand::Start { listen, no_listen } => {
                 commands::daemon::start(data_dir, listen, no_listen).await
             }
-            DaemonCommand::Install => commands::daemon::install(data_dir).await,
+            DaemonCommand::Enable => commands::daemon::enable(data_dir).await,
             DaemonCommand::Uninstall { purge } => {
                 commands::daemon::uninstall(data_dir, purge).await
             }
@@ -1039,18 +1039,18 @@ mod install_tests {
     }
 
     #[test]
-    fn daemon_install_parses() {
-        match parse(&["openbutler", "daemon", "install"]).command {
+    fn daemon_enable_parses() {
+        match parse(&["openbutler", "daemon", "enable"]).command {
             Some(Command::Daemon {
-                command: Some(DaemonCommand::Install),
+                command: Some(DaemonCommand::Enable),
             }) => {}
-            _ => panic!("expected daemon install"),
+            _ => panic!("expected daemon enable"),
         }
-        match parse(&["openbutler", "daemon", "install"]).command {
+        match parse(&["openbutler", "daemon", "enable"]).command {
             Some(Command::Daemon {
-                command: Some(DaemonCommand::Install),
+                command: Some(DaemonCommand::Enable),
             }) => {}
-            _ => panic!("expected daemon install"),
+            _ => panic!("expected daemon enable"),
         }
     }
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `openbutler daemon install` is renamed to `openbutler daemon enable`:
+  `install` reads as "fetch and set up the program" (apt, brew), while
+  the command only writes the sign-in entry - `enable` is the service
+  manager's word for exactly that, and it completes the family the
+  rest of the verbs already speak (`start`, `stop`, `restart`,
+  `status`). `openbutler daemon uninstall` keeps its name: it is a
+  full teardown (login entry, then the program files, data only with
+  `--purge`), and it now asks the host's renamed wire action
+  `daemon.disable`. No alias carries the old subcommand.
+
 ### Added
 
 - `whoami` answers who this connection is in one line - the account

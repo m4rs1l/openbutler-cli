@@ -114,11 +114,11 @@ mod tests {
                 "{action} belongs to the backend"
             );
         }
-        let entry = openbutler_protocol::find("daemon.install").expect("declared");
+        let entry = openbutler_protocol::find("daemon.enable").expect("declared");
         assert_eq!(
             entry.exposure,
             Exposure::Local,
-            "daemon.install belongs to this machine"
+            "daemon.enable belongs to this machine"
         );
     }
 
@@ -206,7 +206,7 @@ mod tests {
         };
         openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
-        let error = match connect_for(&dir, "daemon.install").await {
+        let error = match connect_for(&dir, "daemon.enable").await {
             Ok(_) => panic!("a local verb cannot run against a registered host"),
             Err(error) => error,
         };

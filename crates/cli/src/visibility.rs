@@ -51,7 +51,7 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
 pub fn daemon_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "status" => Some("status.read"),
-        "stop" | "restart" | "run" | "start" | "install" | "uninstall" | "update" => {
+        "stop" | "restart" | "run" | "start" | "enable" | "uninstall" | "update" => {
             Some("host.manage")
         }
         _ => None,
@@ -334,7 +334,7 @@ mod tests {
             text.contains("\n  status "),
             "daemon status stays for a member:\n{text}"
         );
-        for hidden in ["stop", "install", "uninstall"] {
+        for hidden in ["stop", "enable", "uninstall"] {
             assert!(
                 !text.contains(&format!("\n  {hidden} ")),
                 "`daemon {hidden}` must be hidden:\n{text}"

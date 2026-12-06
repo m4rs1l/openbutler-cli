@@ -80,7 +80,7 @@ openbutler connect --forget                   # back to the local host
 | `run <request>` | One request, streamed to the terminal |
 | `tui` | Interactive session |
 | `daemon start\|stop\|restart\|status\|run` | This machine's host process |
-| `daemon install\|uninstall` | The login entry that starts the host at sign-in |
+| `daemon enable\|uninstall` | The login entry that starts the host at sign-in |
 | `stop`, `restart` | Short spellings for the daemon lifecycle commands |
 | `uninstall [--purge] [--dry-run] [--force]` | Remove the program; the data stays unless `--purge` |
 | `approve [<n>]` | List auto-review denials or retry one exactly once |

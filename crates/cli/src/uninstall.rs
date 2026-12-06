@@ -138,7 +138,7 @@ pub fn parse_environment_path(stdout: &str) -> Option<(String, String)> {
 /// wait gives its delayed exit time to land before the files go.
 pub(crate) async fn plane_uninstall(data_dir: &Path) -> Result<serde_json::Value, CliError> {
     let mut client = crate::client::Client::connect_local_plane(data_dir).await?;
-    let request = openbutler_protocol::DaemonRequest::new("uninstall", "daemon.uninstall");
+    let request = openbutler_protocol::DaemonRequest::new("uninstall", "daemon.disable");
     let result = crate::commands::call_request(&mut client, request).await?;
     drop(client);
     // The plane exits 500 ms after its answer; sleep past that so no live
@@ -325,7 +325,7 @@ async fn daemon_uninstall_sentence(data_dir: &Path) -> Result<String, CliError> 
     match result.get("sentence").and_then(|value| value.as_str()) {
         Some(sentence) => Ok(sentence.to_owned()),
         None => Err(CliError::Answer(
-            "daemon.uninstall did not carry a sentence.".to_owned(),
+            "daemon.disable did not carry a sentence.".to_owned(),
         )),
     }
 }
@@ -333,7 +333,7 @@ async fn daemon_uninstall_sentence(data_dir: &Path) -> Result<String, CliError> 
 /// Whether a login entry this product owns is present. Read-only: the
 /// preview must work with the host stopped, and reading what sits on the
 /// machine is not the machine change the host owns - the write side lives
-/// behind `daemon.install` / `daemon.uninstall`.
+/// behind `daemon.enable` / `daemon.disable`.
 fn autostart_installed(program: &std::path::Path) -> bool {
     #[cfg(windows)]
     {
