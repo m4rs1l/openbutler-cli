@@ -115,41 +115,43 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
     }
 }
 
-/// Adds an account under a role through a terminal prompt: the two
-/// prompts agree before any dial, so a refusal costs no connection.
+/// Adds an account under a role through a terminal prompt: the host
+/// answers first (a dead host costs no prompt at all), then the two
+/// prompts agree before the ask is sent.
 pub async fn add(
     data_dir: &Path,
     username: &str,
     role: &str,
     prompt: &mut dyn SecretPrompt,
 ) -> Result<String, CliError> {
+    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
     let password = collect_password(prompt, username)?;
-    send_add(data_dir, username, &password, role).await
+    send_add(&mut client, username, &password, role).await
 }
 
 /// Adds an account under a role from the first line of `source`, so a
-/// caller without a terminal can provision an account. The line is read
-/// before any dial for the same reason.
+/// caller without a terminal can provision an account. The host answers
+/// first, for the same reason: no password is read for a dead host.
 pub async fn add_from_stdin(
     data_dir: &Path,
     username: &str,
     role: &str,
     source: &mut dyn BufRead,
 ) -> Result<String, CliError> {
+    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
     let password = read_password_line(source)?;
-    send_add(data_dir, username, &password, role).await
+    send_add(&mut client, username, &password, role).await
 }
 
 /// One `user.add` ask once the password exists.
 async fn send_add(
-    data_dir: &Path,
+    client: &mut crate::client::Client,
     username: &str,
     password: &str,
     role: &str,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
     let result = commands::daemon::call_fields(
-        &mut client,
+        client,
         "user.add",
         vec![
             ("username", json!(username)),

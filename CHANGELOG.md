@@ -11,10 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `admin create` is gone: account creation is one surface. `user add
   <name> [--role …] [--password-stdin]` owns it, and on an empty host
-  its first row becomes the admin whatever role is asked for — the
-  password is still collected before any dial, so a refusal costs no
-  connection. `user add` now dials per action instead of connecting up
-  front.
+  its first row becomes the admin whatever role is asked for. The host
+  answers before any password is asked (a dead host costs no prompt),
+  and the password still leaves only after both prompts agree.
 
 ### Fixed
 

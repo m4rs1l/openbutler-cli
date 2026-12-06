@@ -3117,8 +3117,10 @@ async fn user_add_sends_the_payload_and_prints_only_the_host_line() {
 #[tokio::test]
 async fn user_add_refuses_a_mismatch_before_anything_is_sent() {
     let dir = unique_dir("user-add-mismatch");
-    // No listener: a refusal must land before any dial, so the missing
-    // socket would surface as a connect error if the order were wrong.
+    // The host answers first; the mismatch must still stop the ask before
+    // it leaves - a responder that panics proves nothing was sent.
+    let responder: Responder = Arc::new(|_request| panic!("nothing must be sent"));
+    let _server = serve(&dir, responder);
     let mut prompt = ScriptedPrompt(vec![
         "correct horse battery".to_owned(),
         "something else".to_owned(),
@@ -3177,8 +3179,10 @@ async fn user_add_reads_one_line_from_stdin_and_keeps_inner_spaces() {
 #[tokio::test]
 async fn user_add_refuses_empty_stdin_before_anything_is_sent() {
     let dir = unique_dir("user-add-stdin-empty");
-    // No listener: a refusal must land before any dial, so the missing socket
-    // would surface as a connect error if the order were wrong.
+    // The host answers first; the empty line must still stop the ask
+    // before it leaves - a responder that panics proves nothing was sent.
+    let responder: Responder = Arc::new(|_request| panic!("nothing must be sent"));
+    let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("\r\n");
     let error =
         openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
