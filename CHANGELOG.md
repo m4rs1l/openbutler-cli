@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `whoami` answers who this connection is in one line - the account
+  (or the machine on the pipe), its role, and the door - composed by
+  the host behind the `self` key. `--full` adds the keys the host
+  reports plus this client's own registration and session expiry.
+
 ### Fixed
 
 - A registered target on this machine is reached through the machine's

@@ -4098,3 +4098,79 @@ async fn device_revoke_sends_the_session_id() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ------------------------------------------------------- whoami (F)
+
+#[tokio::test]
+async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
+    let dir = unique_dir("whoami");
+    let seen: Arc<std::sync::Mutex<Option<Value>>> = Arc::new(std::sync::Mutex::new(None));
+    let captured = seen.clone();
+    let responder: Responder =
+        Arc::new(
+            move |request: &DaemonRequest| match request.action.as_str() {
+                "whoami" => {
+                    *captured.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+                    success(
+                        request,
+                        json!({
+                            "line": "deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp",
+                            "user": "deneme",
+                            "role": "admin",
+                            "door": "tcp",
+                            "keys": ["host.manage", "self", "status.read"],
+                        }),
+                    )
+                }
+                other => panic!("unexpected action {other}"),
+            },
+        );
+    let server1 = serve(&dir, responder.clone());
+
+    // The bare command is the host's line, verbatim.
+    let text = execute(Command::Whoami { full: false }, &dir)
+        .await
+        .expect("whoami answers");
+    assert_eq!(text, "deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp");
+    assert_eq!(seen.lock().unwrap().clone(), Some(with_identity(json!({}))));
+    // Wait out the first connection: the mock closes its pipe with the
+    // task, and the second listener must not race the first instance.
+    let _ = server1.await;
+
+    // `--full` adds the keys and this client's own registration; the
+    // session line waits for an actual credential (none stored here).
+    // The registration points at this machine, so the sessionless door
+    // stays the pipe the mock serves on.
+    std::fs::write(
+        dir.join("backend.json"),
+        serde_json::to_vec(&openbutler_protocol::BackendTarget::new(
+            "127.0.0.1".to_owned(),
+            8317,
+            "ZXSMIND".to_owned(),
+            "2026-12-06T00:00:00.000Z".to_owned(),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    // The mock serves one connection; the first call hung up, so a
+    // fresh listener takes the second.
+    let _server2 = serve(&dir, responder);
+    let text = execute(Command::Whoami { full: true }, &dir)
+        .await
+        .expect("whoami --full answers");
+    assert!(
+        text.starts_with("deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp"),
+        "{text}"
+    );
+    assert!(
+        text.contains("keys:      host.manage, self, status.read"),
+        "{text}"
+    );
+    assert!(text.contains("target:    127.0.0.1:8317"), "{text}");
+    assert!(
+        !text.contains("session:"),
+        "no credential, no session line: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

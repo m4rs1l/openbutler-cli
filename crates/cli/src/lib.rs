@@ -149,6 +149,13 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Who this connection is: one line from the host; `--full` adds
+    /// the keys and this client's own registration and session.
+    Whoami {
+        /// Add the keys, the registered target, and the session expiry.
+        #[arg(long)]
+        full: bool,
+    },
     /// List saved sessions, or prune the ones older than a window.
     Sessions {
         #[command(subcommand)]
@@ -525,6 +532,7 @@ pub enum DaemonCommand {
 pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
     match command {
         Command::Info { json } => commands::info::run(data_dir, json).await,
+        Command::Whoami { full } => commands::whoami::run(data_dir, full).await,
         Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
         Command::Events { command } => commands::ledger::events(data_dir, command).await,
         Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
@@ -1071,6 +1079,19 @@ mod install_tests {
                 command: DeviceCommand::Revoke { id },
             }) => assert_eq!(id, "dev-ABC12345"),
             other => panic!("expected device revoke, got {other:?}"),
+        }
+    }
+
+    /// `whoami` parses bare and with the full flag.
+    #[test]
+    fn whoami_parses_with_and_without_full() {
+        match parse(&["openbutler", "whoami"]).command {
+            Some(Command::Whoami { full: false }) => {}
+            other => panic!("expected whoami, got {other:?}"),
+        }
+        match parse(&["openbutler", "whoami", "--full"]).command {
+            Some(Command::Whoami { full: true }) => {}
+            other => panic!("expected whoami --full, got {other:?}"),
         }
     }
 

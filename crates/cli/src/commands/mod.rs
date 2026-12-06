@@ -29,6 +29,7 @@ pub mod skills;
 pub mod target;
 pub mod usage;
 pub mod user;
+pub mod whoami;
 
 use std::path::Path;
 

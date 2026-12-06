@@ -30,6 +30,8 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         "admin" | "user" => Some("users.manage"),
         // The caller's own device sessions: every account holds `self`.
         "device" => Some("self"),
+        // The caller's own identity line: same key, same reason.
+        "whoami" => Some("self"),
         "keys" => Some("keys.manage"),
         "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
         // The operational log, the ledgers and the audit chain.
@@ -255,6 +257,10 @@ mod tests {
             "catalog.read",
             "status.read",
             "notifications",
+            // The identity key every member holds (the seed carries it
+            // since the account sign-out landed): without it this copy
+            // hides the member's own device and identity rows.
+            "self",
         ]
         .iter()
         .map(|key| (*key).to_owned())
@@ -289,6 +295,8 @@ mod tests {
         // The member's own surface stays.
         for shown in [
             "info",
+            "whoami",
+            "device",
             "sessions",
             "run",
             "about",
@@ -339,6 +347,13 @@ mod tests {
     #[test]
     fn info_maps_to_the_status_read_capability() {
         assert_eq!(required_capability("info"), Some("status.read"));
+    }
+
+    /// The identity line is the caller's own surface: same `self` key
+    /// as the device list every account holds.
+    #[test]
+    fn whoami_maps_to_the_self_capability() {
+        assert_eq!(required_capability("whoami"), Some("self"));
     }
 
     #[test]
