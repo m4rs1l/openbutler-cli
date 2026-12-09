@@ -123,6 +123,20 @@ pub(crate) async fn call_request(
     }
 }
 
+/// The host's identity line for this connection: one request, one
+/// composed line. Identity transitions (sign-in, connect-and-sign-in)
+/// print it instead of pasting the status screen - the host states
+/// who this connection is, the client only renders it.
+pub async fn whoami_line(client: &mut crate::client::Client) -> Result<String, CliError> {
+    let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "whoami");
+    let result = call_request(client, request).await?;
+    Ok(result
+        .get("line")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

@@ -21,7 +21,7 @@ use std::path::Path;
 
 use openbutler_client::ClientError;
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::{AccountFile, BackendTarget, ScreenLine};
+use openbutler_protocol::{AccountFile, BackendTarget};
 
 use crate::client::{Client, parse_address};
 use crate::remote::{self, StoredSession};
@@ -182,28 +182,9 @@ pub async fn run_with_source(
     remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
         .map_err(CliError::Backend)?;
 
-    // The host's own screen proves the connection with nothing composed here.
-    let request = super::status_request("status-after-connect");
-    let result = super::call_request(&mut client, request).await?;
-    let lines = result
-        .get("lines")
-        .cloned()
-        .map(serde_json::from_value::<Vec<ScreenLine>>)
-        .transpose()
-        .map_err(|source| CliError::Decode {
-            action: "status",
-            source,
-        })?
-        .unwrap_or_default();
-
-    let mut text = ui::screen(&lines);
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    text.push_str(&ui::info(&format!(
-        "This client now holds a session for {address} as {username} (undo: openbutler connect --forget)."
-    )));
-    Ok(text)
+    // The host's own identity line: the connection just signed in, so
+    // whoami states it - composed by the host, never recomposed here.
+    super::whoami_line(&mut client).await
 }
 
 /// The client's own name for itself, sent as the `device` label. It is a

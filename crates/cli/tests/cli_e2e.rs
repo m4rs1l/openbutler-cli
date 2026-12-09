@@ -4188,6 +4188,17 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
 /// its machine) and never loops back to `restart` itself.
 #[tokio::test]
 async fn restart_with_two_dead_doors_advises_starting_not_restarting() {
+    // The precondition is two dead doors: a live host stack on this
+    // machine owns the plane, so the advice has nothing to prove.
+    if std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:8318".parse().unwrap(),
+        std::time::Duration::from_millis(250),
+    )
+    .is_ok()
+    {
+        eprintln!("skipped: a live control plane owns 8318 on this machine");
+        return;
+    }
     let dir = unique_dir("restart-dead");
     std::fs::write(
         dir.join("backend.json"),
@@ -4262,6 +4273,10 @@ async fn login_signs_in_on_the_local_door_without_a_registration() {
             request,
             json!({ "lines": [{ "tone": "plain", "text": "host line" }] }),
         ),
+        "whoami" => success(
+            request,
+            json!({ "line": "admin (local) - admin - via pipe" }),
+        ),
         other => panic!("unexpected action: {other}"),
     });
     let _server = serve(&dir, responder);
@@ -4277,12 +4292,8 @@ async fn login_signs_in_on_the_local_door_without_a_registration() {
     .expect("the local door answers without a registration");
 
     assert!(
-        text.contains("Signed in on this machine as admin"),
-        "the local sign-in line: {text}"
-    );
-    assert!(
-        text.contains("host line"),
-        "the host's screen proves it: {text}"
+        text.contains("admin (local) - admin - via pipe"),
+        "the local sign-in prints the host's identity line: {text}"
     );
     let frame = seen
         .lock()

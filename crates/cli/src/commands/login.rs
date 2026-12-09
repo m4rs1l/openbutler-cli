@@ -14,10 +14,10 @@ use std::path::Path;
 use openbutler_protocol::AccountFile;
 use openbutler_protocol::auth::LoginSuccess;
 
+use crate::CliError;
 use crate::client::Client;
 use crate::commands::connect::{SecretPrompt, TTY_REFUSAL, TerminalPrompt, stamp};
 use crate::remote::{self, StoredSession};
-use crate::{CliError, ui};
 
 /// Runs `login`: dial the host (registered remote or the local pipe),
 /// authenticate, store the session and the account, and print one line
@@ -87,8 +87,7 @@ pub async fn run_with_source(
     };
     let issued: LoginSuccess = client.login(&username, &password, &device).await?;
 
-    if let Some(target) = target.as_ref() {
-        let address = format!("{}:{}", target.host, target.port);
+    if target.is_some() {
         remote::save_session(
             data_dir,
             &StoredSession {
@@ -101,28 +100,10 @@ pub async fn run_with_source(
         remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
             .map_err(CliError::Backend)?;
 
-        // The host's own screen proves the sign-in (composed by the
-        // host, rendered here), plus one line about this client's own file.
-        let request = super::status_request("status-after-login");
-        let result = super::call_request(&mut client, request).await?;
-        let lines = result
-            .get("lines")
-            .cloned()
-            .map(serde_json::from_value::<Vec<openbutler_protocol::ScreenLine>>)
-            .transpose()
-            .map_err(|source| CliError::Decode {
-                action: "status",
-                source,
-            })?
-            .unwrap_or_default();
-        let mut text = ui::screen(&lines);
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&ui::info(&format!(
-            "This client now holds a session for {address} as {username} (undo: openbutler logout)."
-        )));
-        return Ok(text);
+        // The host's own identity line: this connection just became the
+        // account, so whoami states it - composed by the host, printed
+        // here, never recomposed.
+        return super::whoami_line(&mut client).await;
     }
 
     // Local door: the session is this machine's own, but it is still
@@ -140,26 +121,8 @@ pub async fn run_with_source(
     remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
         .map_err(CliError::Backend)?;
 
-    // The host's own screen proves the sign-in (composed by the
-    // host, rendered here), plus one line about this client's own file.
-    let request = super::status_request("status-after-login");
-    let result = super::call_request(&mut client, request).await?;
-    let lines = result
-        .get("lines")
-        .cloned()
-        .map(serde_json::from_value::<Vec<openbutler_protocol::ScreenLine>>)
-        .transpose()
-        .map_err(|source| CliError::Decode {
-            action: "status",
-            source,
-        })?
-        .unwrap_or_default();
-    let mut text = ui::screen(&lines);
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    text.push_str(&ui::info(&format!(
-        "Signed in on this machine as {username} (undo: openbutler logout)."
-    )));
-    Ok(text)
+    // The host's own identity line: this connection just became the
+    // account, so whoami states it - composed by the host, printed
+    // here, never recomposed.
+    super::whoami_line(&mut client).await
 }

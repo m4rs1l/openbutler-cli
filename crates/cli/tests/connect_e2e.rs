@@ -126,6 +126,9 @@ async fn serve_behavior(connections: usize, refuse_auth: bool) -> (SocketAddr, S
                                     "lines": [{ "tone": "plain", "text": "host line" }]
                                 }),
                             ),
+                            "whoami" => {
+                                success(id, json!({ "line": "owner (laptop) - admin - via tcp" }))
+                            }
                             other => DaemonResponse::Failure {
                                 version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
                                 id,
@@ -232,14 +235,13 @@ async fn connect_stores_the_target_and_the_session_and_prints_the_host_screen() 
         "the client names itself for `device list`"
     );
     assert_eq!(
-        frames[1]["action"], "status",
-        "the screen comes from the host"
+        frames[1]["action"], "whoami",
+        "the identity line comes from the host"
     );
 
-    assert!(text.contains("host line"), "the host's screen is printed");
     assert!(
-        text.contains("This client now holds a session"),
-        "the one client line names its own file: {text}"
+        text.contains("owner (laptop) - admin - via tcp"),
+        "the host's identity line is printed: {text}"
     );
 
     let target = std::fs::read_to_string(dir.join(remote::BACKEND_FILE)).expect("backend file");
@@ -528,8 +530,8 @@ async fn login_stores_the_session_and_the_account() {
     .await
     .expect("login succeeds");
     assert!(
-        text.contains("host line"),
-        "the host's screen proves it: {text}"
+        text.contains("owner (laptop) - admin - via tcp"),
+        "the host's identity line proves it: {text}"
     );
     assert!(dir.join(remote::CREDENTIAL_FILE).exists(), "session stored");
     let account = std::fs::read_to_string(dir.join(remote::ACCOUNT_FILE)).expect("account file");
