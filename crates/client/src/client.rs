@@ -207,7 +207,7 @@ impl Client {
             }
         }
         match crate::remote::load(data_dir).map_err(ClientError::Backend)? {
-            None => Self::connect_local(data_dir).await,
+            None => Self::connect_local_authenticated(data_dir).await,
             Some(stored) => {
                 let address = address_of(&stored.target);
                 let mut client = Self::dial_remote(&address, data_dir).await?;
@@ -249,6 +249,19 @@ impl Client {
             .map(|session| session.token)
             .unwrap_or_else(|| "local".to_owned());
         client.authenticate(&token).await?;
+        Ok(client)
+    }
+
+    /// Dials this machine's own door and presents the stored session,
+    /// when there is one: an ordinary command then arrives as the
+    /// signed-in account - the same loop a remote registration has,
+    /// TTL and all. With no stored session this is the plain
+    /// machine-identity dial (the fresh-install bootstrap path).
+    pub async fn connect_local_authenticated(data_dir: &Path) -> Result<Self, ClientError> {
+        let mut client = Self::connect_local(data_dir).await?;
+        if let Ok(Some(session)) = crate::remote::load_session(data_dir) {
+            client.authenticate(&session.token).await?;
+        }
         Ok(client)
     }
 

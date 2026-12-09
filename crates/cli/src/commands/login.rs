@@ -125,8 +125,23 @@ pub async fn run_with_source(
         return Ok(text);
     }
 
-    // Local door: the session is the machine's own (no remote file to
-    // store); the host's status screen still proves the sign-in.
+    // Local door: the session is this machine's own, but it is still
+    // a session - stored so the next command presents it (TTL and
+    // all), the same loop a remote sign-in has.
+    remote::save_session(
+        data_dir,
+        &StoredSession {
+            session_id: issued.device_id,
+            token: issued.token,
+            expires_at: issued.expires_at,
+        },
+    )
+    .map_err(CliError::Backend)?;
+    remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
+        .map_err(CliError::Backend)?;
+
+    // The host's own screen proves the sign-in (composed by the
+    // host, rendered here), plus one line about this client's own file.
     let request = super::status_request("status-after-login");
     let result = super::call_request(&mut client, request).await?;
     let lines = result

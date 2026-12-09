@@ -23,21 +23,28 @@ use crate::{CliError, ui};
 /// command starts from no host at all. The server-side revocation is
 /// unchanged either way - only this machine's files differ.
 pub async fn run(data_dir: &Path, forget: bool) -> Result<String, CliError> {
-    let Some(target) = remote::load_target(data_dir).map_err(CliError::Backend)? else {
-        return Err(CliError::Answer(
-            "This client has no host. Nothing to sign out of.".to_owned(),
-        ));
-    };
+    let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
     let Some(session) = remote::load_session(data_dir).map_err(CliError::Backend)? else {
         return Ok(ui::info(
             "This client has no session; nothing to sign out of.",
         ));
     };
-    let address = format!("{}:{}", target.host, target.port);
 
-    let mut client = match Client::dial_remote(&address, data_dir).await {
-        Ok(client) => client,
-        Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),
+    // The door: the registered host when there is one, this machine's
+    // own pipe otherwise - a local sign-in revokes over the pipe it
+    // was issued on, the same exchange either way.
+    let mut client = match target.as_ref() {
+        Some(target) => {
+            let address = format!("{}:{}", target.host, target.port);
+            match Client::dial_remote(&address, data_dir).await {
+                Ok(client) => client,
+                Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),
+            }
+        }
+        None => match Client::connect_local(data_dir).await {
+            Ok(client) => client,
+            Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),
+        },
     };
     if let Err(error) = client.authenticate(&session.token).await {
         let already_gone = matches!(&error, ClientError::Refused(message)
@@ -74,10 +81,14 @@ pub async fn run(data_dir: &Path, forget: bool) -> Result<String, CliError> {
             if !text.is_empty() {
                 text.push('\n');
             }
-            text.push_str(&ui::info(if forget {
-                "This client dropped its registration and account; connect again to use a host."
-            } else {
-                "This client keeps the registration; sign in again with: openbutler login."
+            text.push_str(&ui::info(match (target.is_some(), forget) {
+                (true, false) => {
+                    "This client keeps the registration; sign in again with: openbutler login."
+                }
+                (true, true) => {
+                    "This client dropped its registration and account; connect again to use a host."
+                }
+                (false, _) => "Sign in again with: openbutler login.",
             }));
             Ok(text)
         }

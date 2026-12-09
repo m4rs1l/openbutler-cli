@@ -4300,8 +4300,112 @@ async fn login_signs_in_on_the_local_door_without_a_registration() {
         "a door with no registration labels itself local"
     );
     assert!(
+        dir.join(remote::CREDENTIAL_FILE).exists(),
+        "the local sign-in stores its session: the next command presents it"
+    );
+    let account = std::fs::read_to_string(dir.join(remote::ACCOUNT_FILE)).expect("account file");
+    assert!(
+        account.contains("admin"),
+        "the stored account names who signed in"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stored-session loop end to end on the local door: a sign-in's
+/// token rides the next command as the opening frame, and the answer
+/// is the account's - the same exchange a remote registration has.
+#[tokio::test]
+async fn a_stored_local_session_travels_with_the_next_command() {
+    let dir = unique_dir("local-session-present");
+    remote::save_session(
+        &dir,
+        &remote::StoredSession {
+            session_id: "ses-LOCAL00001".to_owned(),
+            token: "obt_local_present".to_owned(),
+            expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .expect("the stored session");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "auth" => {
+            assert_eq!(
+                request.get("token").and_then(Value::as_str),
+                Some("obt_local_present"),
+                "the stored token travels with the command"
+            );
+            success(request, json!({ "authenticated": true }))
+        }
+        "whoami" => success(
+            request,
+            json!({
+                "line": "owner (laptop) — admin — via pipe",
+                "user": "owner",
+                "role": "admin",
+                "door": "pipe",
+                "keys": []
+            }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(Command::Whoami { full: false }, &dir)
+        .await
+        .expect("the signed-in command");
+    assert!(
+        text.contains("owner (laptop) — admin — via pipe"),
+        "the host's own line: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A local sign-out revokes over the pipe it was issued on: the
+/// stored token authenticates, the host composes the sentence, and
+/// this machine's copy is gone afterwards.
+#[tokio::test]
+async fn a_local_sign_out_revokes_over_the_pipe() {
+    let dir = unique_dir("local-logout");
+    remote::save_session(
+        &dir,
+        &remote::StoredSession {
+            session_id: "ses-LOCAL00002".to_owned(),
+            token: "obt_local_revoke".to_owned(),
+            expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .expect("the stored session");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "auth" => success(request, json!({ "authenticated": true })),
+        "auth.logout" => success(
+            request,
+            json!({
+                "revoked": true,
+                "lines": [{
+                    "tone": "success",
+                    "text": "Signed out; this device's session is revoked."
+                }]
+            }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(Command::Logout { forget: false }, &dir)
+        .await
+        .expect("the local sign-out");
+    assert!(
+        text.contains("Signed out; this device's session is revoked."),
+        "the host's sentence: {text}"
+    );
+    assert!(
+        text.contains("Sign in again with: openbutler login."),
+        "no registration to mention: {text}"
+    );
+    assert!(
         !dir.join(remote::CREDENTIAL_FILE).exists(),
-        "the local door needs no stored session"
+        "this machine's copy is gone"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
