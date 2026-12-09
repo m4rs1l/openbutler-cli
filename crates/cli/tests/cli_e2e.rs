@@ -984,10 +984,11 @@ async fn a_run_streams_the_answer_and_exits_cleanly() {
 }
 
 #[tokio::test]
-async fn a_run_answers_an_approval_on_the_bound_workspace() {
+async fn a_headless_run_never_answers_an_approval_and_the_host_times_out() {
     let dir = unique_dir("run-approval");
-    // The host publishes the pending approval in a run-state patch; the
-    // client answers over the same connection and must name its binding.
+    // The host publishes the pending approval in a run-state patch; a
+    // run without a terminal sends no answer at all - neither yes nor
+    // no - and the host's own timeout settles the turn.
     let mut asking = patch_event(false, &[]);
     {
         let patch = asking
@@ -1010,6 +1011,8 @@ async fn a_run_answers_an_approval_on_the_bound_workspace() {
             }
         });
     }
+    // The host times out on its own: the denial rides the next patch.
+    let settled = patch_event(false, &[]);
     let steps = vec![
         Step {
             action: "attach",
@@ -1021,13 +1024,7 @@ async fn a_run_answers_an_approval_on_the_bound_workspace() {
             action: "session.send",
             result: json!({ "accepted": true }),
             error: None,
-            events: vec![asking],
-        },
-        Step {
-            action: "session.approve",
-            result: json!({ "ok": true }),
-            error: None,
-            events: vec![patch_event(false, &[])],
+            events: vec![asking, settled],
         },
     ];
     let _server = serve_steps(&dir, steps);
@@ -1038,12 +1035,12 @@ async fn a_run_answers_an_approval_on_the_bound_workspace() {
     options.start_timeout = Duration::from_secs(30);
     openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
         .await
-        .expect("the turn settles after the answer");
+        .expect("the turn settles without this client's answer");
 
     let stderr = String::from_utf8_lossy(&err);
     assert!(
-        stderr.contains("needs approval"),
-        "the prompt ran: {stderr}"
+        stderr.contains("needs approval") && stderr.contains("no terminal"),
+        "the headless prompt says it is not answering: {stderr}"
     );
 }
 

@@ -151,16 +151,23 @@ pub async fn run(
         if let Some((request, approval_id)) = render.approval.take()
             && render.prompted_approvals.insert(approval_id.clone())
         {
-            let allowed = prompt_approval(&request, err);
-            let reply = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.approve")
-                .with("approvalId", json!(approval_id))
-                .with("decision", json!(if allowed { "allow" } else { "deny" }))
-                .with("bindingKey", json!(binding_key));
-            let response = client
-                .call_with_events(&reply, |event| render.apply(&event, out, err))
-                .await?;
-            if let DaemonResponse::Failure { error, .. } = response {
-                return Err(CliError::Answer(error));
+            // Neither yes nor no without a terminal: the answer is the
+            // human's to give, and the host's own timeout settles it.
+            match prompt_approval(&request, err) {
+                None => {}
+                Some(allowed) => {
+                    let reply =
+                        DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.approve")
+                            .with("approvalId", json!(approval_id))
+                            .with("decision", json!(if allowed { "allow" } else { "deny" }))
+                            .with("bindingKey", json!(binding_key));
+                    let response = client
+                        .call_with_events(&reply, |event| render.apply(&event, out, err))
+                        .await?;
+                    if let DaemonResponse::Failure { error, .. } = response {
+                        return Err(CliError::Answer(error));
+                    }
+                }
             }
         } else if let Some(question) = render.question.take()
             && render.prompted_questions.insert(question.id.clone())
@@ -198,26 +205,27 @@ async fn ask(client: &mut Client, request: DaemonRequest) -> Result<Value, CliEr
     }
 }
 
-/// Asks for an approval on a terminal; without one the call is denied
-/// (a background run never blocks on a human).
-fn prompt_approval(request: &ToolCallRequest, err: &mut dyn Write) -> bool {
+/// Asks for an approval on a terminal. Without one there is no answer:
+/// `None` means this client sends nothing and the host's timeout decides
+/// (a background run never blocks on a human - and never guesses).
+fn prompt_approval(request: &ToolCallRequest, err: &mut dyn Write) -> Option<bool> {
     if !std::io::stdin().is_terminal() {
         let _ = writeln!(
             err,
-            "warning: {} needs approval but no terminal is attached; denying",
+            "warning: {} needs approval but no terminal is attached; not answering",
             request.name
         );
-        return false;
+        return None;
     }
     let _ = writeln!(err, "The tool call needs approval: {}", request.name);
     let _ = write!(err, "Allow? [y/N] ");
     let _ = err.flush();
     let mut line = String::new();
     if std::io::stdin().read_line(&mut line).is_err() {
-        return false;
+        return Some(false);
     }
     let answer = line.trim();
-    answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+    Some(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 /// Asks a question on a terminal; an empty line dismisses it (the
