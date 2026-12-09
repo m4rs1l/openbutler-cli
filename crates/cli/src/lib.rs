@@ -446,7 +446,11 @@ pub enum NotificationsCommand {
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum UserCommand {
     /// List the accounts.
-    List,
+    List {
+        /// The raw answer as JSON instead of the host's screen.
+        #[arg(long)]
+        json: bool,
+    },
     /// Add an account under a role; the password is prompted, never an argument.
     Add {
         /// The username to create.
@@ -663,7 +667,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         }
         Command::User { action } => {
             let (action, password_stdin) = match action {
-                UserCommand::List => (commands::user::Action::List, false),
+                UserCommand::List { json } => (commands::user::Action::List { json }, false),
                 UserCommand::Add {
                     username,
                     role,
@@ -1300,9 +1304,17 @@ mod install_tests {
     fn user_subcommands_parse_with_role_defaults_and_password_pipe() {
         match parse(&["openbutler", "user", "list"]).command {
             Some(Command::User {
-                action: UserCommand::List,
-            }) => {}
+                action: UserCommand::List { json },
+            }) => {
+                assert!(!json, "the host's screen is the default");
+            }
             _ => panic!("user list must parse"),
+        }
+        match parse(&["openbutler", "user", "list", "--json"]).command {
+            Some(Command::User {
+                action: UserCommand::List { json: true },
+            }) => {}
+            _ => panic!("user list --json must parse"),
         }
         match parse(&[
             "openbutler",

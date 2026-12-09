@@ -3943,6 +3943,11 @@ fn user_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>)
                             "enabled": false,
                             "createdAt": "2026-12-02T00:00:00.000Z"
                         }
+                    ],
+                    "lines": [
+                        { "tone": "plain", "text": "accounts:  2" },
+                        { "tone": "plain", "text": "  owner        admin    enabled" },
+                        { "tone": "plain", "text": "  guest        member   disabled" }
                     ]
                 }),
             ),
@@ -3965,22 +3970,46 @@ fn user_responder() -> (Responder, std::sync::Arc<std::sync::Mutex<Vec<Value>>>)
 }
 
 #[tokio::test]
-async fn user_list_prints_the_hosts_directory_verbatim() {
+async fn user_list_prints_the_hosts_screen_by_default_and_json_on_request() {
     let dir = unique_dir("user-list");
     let (responder, seen) = user_responder();
-    let _server = serve(&dir, responder);
+    let server = serve(&dir, responder);
 
+    // Default: the host's screen, printed line by line - the client
+    // never encodes the JSON itself.
     let text = execute(
         Command::User {
-            action: UserCommand::List,
+            action: UserCommand::List { json: false },
         },
         &dir,
     )
     .await
     .unwrap();
+    server.await.expect("the first door closes with its client");
+    assert!(
+        text.contains("accounts:  2") && text.contains("guest"),
+        "the host's screen is what prints: {text}"
+    );
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests[0]["action"], "user.list");
+    }
 
-    // The host's directory, as JSON: the client lays nothing out.
-    let answer: Value = serde_json::from_str(&text).expect("the directory answer is JSON");
+    // --json: the raw answer for callers that read data rather than lines.
+    let (responder2, seen2) = user_responder();
+    let server2 = serve(&dir, responder2);
+    let raw = execute(
+        Command::User {
+            action: UserCommand::List { json: true },
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    server2
+        .await
+        .expect("the second door closes with its client");
+    let answer: Value = serde_json::from_str(&raw).expect("the directory answer is JSON");
     let users = answer["users"].as_array().expect("rows");
     assert_eq!(users.len(), 2);
     assert_eq!(users[0]["username"], "owner");
@@ -3989,9 +4018,8 @@ async fn user_list_prints_the_hosts_directory_verbatim() {
         users[0].get("passwordHash").is_none() && users[0].get("password_hash").is_none(),
         "no verifier field ever leaves the host: {answer}"
     );
-
-    let requests = seen.lock().unwrap();
-    assert_eq!(requests[0]["action"], "user.list");
+    let requests2 = seen2.lock().unwrap();
+    assert_eq!(requests2[0]["action"], "user.list");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

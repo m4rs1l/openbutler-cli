@@ -35,8 +35,9 @@ pub struct Args {
 
 /// The sub-operations.
 pub enum Action {
-    /// The account directory (no verifiers).
-    List,
+    /// The account directory (no verifiers): the host's screen by
+    /// default, the raw answer with `--json`.
+    List { json: bool },
     /// Add an account under a role; the password is collected here.
     Add {
         /// The username to create.
@@ -73,16 +74,20 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
                 add(data_dir, &username, &role, &mut TerminalPrompt).await
             }
         }
-        Action::List => {
+        Action::List { json } => {
             // One rule for the whole verb family: every `user.*` action
             // belongs to the backend (the protocol's exposure), so the
             // connection dials the registered host and never starts one.
             let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
             let result = commands::daemon::call_fields(&mut client, "user.list", vec![]).await?;
-            to_pretty(
-                &result,
-                "The account directory answer could not be encoded.",
-            )
+            if json {
+                to_pretty(
+                    &result,
+                    "The account directory answer could not be encoded.",
+                )
+            } else {
+                host_lines(&result)
+            }
         }
         Action::Passwd => {
             // The host answers first: a dead host costs no prompts. Then
