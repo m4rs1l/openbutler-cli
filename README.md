@@ -10,6 +10,10 @@ command here turns into one request, and the screen it shows — tables, tones,
 sentences — is composed by the host and carried back line by line. The client
 applies its glyph palette and nothing else.
 
+OpenButler as a product — and the one-command install that ships this
+client with the daemon — lives in the
+[umbrella repository](https://github.com/m4rs1l/openbutler).
+
 ## Install
 
 Linux (x86_64 or arm64):
@@ -44,7 +48,7 @@ looks for it.
 
 ```sh
 cargo build --release
-./target/release/openbutler --version      # openbutler 0.0.11 (cli)
+./target/release/openbutler --version
 ```
 
 `openbutlerd` is built from the daemon repository; put the two binaries in the
@@ -125,8 +129,8 @@ Two rules decide where a command goes:
 
 ## Status
 
-Pre-release, version 0.0.11: the wire is protocol version 2 and consumers pin a
-git revision. The surface grows one slice at a time; every command above is
+Pre-release: the wire is protocol version 2 and consumers pin a git
+revision. The surface grows one slice at a time; every command above is
 pinned by end-to-end tests against a contract-shaped fake host.
 
 ## License
