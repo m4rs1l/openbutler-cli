@@ -59,6 +59,8 @@ pub enum Action {
         /// The username to enable.
         username: String,
     },
+    /// Change this account's own password (old proof, new stored).
+    Passwd,
 }
 
 /// Runs one account action through the host.
@@ -81,6 +83,29 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
                 &result,
                 "The account directory answer could not be encoded.",
             )
+        }
+        Action::Passwd => {
+            // The host answers first: a dead host costs no prompts. Then
+            // the old password proves the caller and the new one is typed
+            // twice, before anything leaves this terminal.
+            let mut client = crate::commands::target::connect_for(data_dir, "user.passwd").await?;
+            let mut prompt = TerminalPrompt;
+            if !prompt.is_interactive() {
+                return Err(CliError::Answer(
+                    "user passwd needs an interactive terminal: the old and new passwords are \
+                     prompted, never passed as an argument."
+                        .to_owned(),
+                ));
+            }
+            let current = prompt.ask("Current password: ")?;
+            let next = collect_password(&mut prompt, "the new password")?;
+            let result = commands::daemon::call_fields(
+                &mut client,
+                "user.passwd",
+                vec![("current", json!(current)), ("next", json!(next))],
+            )
+            .await?;
+            host_lines(&result)
         }
         Action::Remove { username } => {
             let mut client = crate::commands::target::connect_for(data_dir, "user.remove").await?;

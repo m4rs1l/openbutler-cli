@@ -389,7 +389,11 @@ pub enum Command {
         password_stdin: bool,
     },
     /// Sign out of the host: revoke the session there and drop the local copy.
-    Logout,
+    Logout {
+        /// Also drop the registration and the stored account (full forget).
+        #[arg(long)]
+        forget: bool,
+    },
     /// This account's device sessions: who signed in, and the door out of one.
     Device {
         #[command(subcommand)]
@@ -469,6 +473,8 @@ pub enum UserCommand {
         /// The username to enable.
         username: String,
     },
+    /// Change this account's own password (old proof, new stored).
+    Passwd,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -675,6 +681,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                 UserCommand::Enable { username } => {
                     (commands::user::Action::Enable { username }, false)
                 }
+                UserCommand::Passwd => (commands::user::Action::Passwd, false),
             };
             commands::user::run(
                 data_dir,
@@ -754,7 +761,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             username,
             password_stdin,
         } => commands::login::run(data_dir, username, password_stdin).await,
-        Command::Logout => commands::logout::run(data_dir).await,
+        Command::Logout { forget } => commands::logout::run(data_dir, forget).await,
         Command::Device { command } => match command {
             DeviceCommand::List => commands::device::list(data_dir).await,
             DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
@@ -1035,6 +1042,24 @@ mod install_tests {
         match parse(&["openbutler", "info", "--json"]).command {
             Some(Command::Info { json: true }) => {}
             _ => panic!("expected info --json"),
+        }
+    }
+
+    #[test]
+    fn logout_forget_and_user_passwd_parse() {
+        match parse(&["openbutler", "logout"]).command {
+            Some(Command::Logout { forget: false }) => {}
+            _ => panic!("plain logout keeps the registration"),
+        }
+        match parse(&["openbutler", "logout", "--forget"]).command {
+            Some(Command::Logout { forget: true }) => {}
+            _ => panic!("--forget is a full forget"),
+        }
+        match parse(&["openbutler", "user", "passwd"]).command {
+            Some(Command::User {
+                action: UserCommand::Passwd,
+            }) => {}
+            _ => panic!("expected user passwd"),
         }
     }
 

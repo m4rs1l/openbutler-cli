@@ -17,7 +17,12 @@ use crate::remote::{self, REGISTERED_SIGNED_OUT};
 use crate::{CliError, ui};
 
 /// Runs `logout` against the registered backend.
-pub async fn run(data_dir: &Path) -> Result<String, CliError> {
+///
+/// `forget` extends the sign-out from "drop the credential" to a full
+/// forget: the registration and the stored account go too, so the next
+/// command starts from no host at all. The server-side revocation is
+/// unchanged either way - only this machine's files differ.
+pub async fn run(data_dir: &Path, forget: bool) -> Result<String, CliError> {
     let Some(target) = remote::load_target(data_dir).map_err(CliError::Backend)? else {
         return Err(CliError::Answer(
             "This client has no host. Nothing to sign out of.".to_owned(),
@@ -32,7 +37,7 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
 
     let mut client = match Client::dial_remote(&address, data_dir).await {
         Ok(client) => client,
-        Err(error) => return unreachable_note(data_dir, &CliError::Client(error)),
+        Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),
     };
     if let Err(error) = client.authenticate(&session.token).await {
         let already_gone = matches!(&error, ClientError::Refused(message)
@@ -41,18 +46,18 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
                 if message == REGISTERED_SIGNED_OUT);
         if already_gone {
             // Dead on the host already: clearing locally is the whole job.
-            remote::clear_session(data_dir).map_err(CliError::Backend)?;
+            drop_local(data_dir, forget)?;
             return Ok(ui::info(
                 "The session was already gone; this client has no local copy.",
             ));
         }
-        return unreachable_note(data_dir, &CliError::Client(error));
+        return unreachable_note(data_dir, forget, &CliError::Client(error));
     }
 
     let request = openbutler_protocol::DaemonRequest::new("logout", "auth.logout");
     match super::call_request(&mut client, request).await {
         Ok(result) => {
-            remote::clear_session(data_dir).map_err(CliError::Backend)?;
+            drop_local(data_dir, forget)?;
             // The host's own answer: its sentence, its verdict on the
             // revocation - rendered, never recomposed here.
             let lines = result
@@ -69,9 +74,11 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
             if !text.is_empty() {
                 text.push('\n');
             }
-            text.push_str(&ui::info(
-                "This client keeps the registration; sign in again with: openbutler login.",
-            ));
+            text.push_str(&ui::info(if forget {
+                "This client dropped its registration and account; connect again to use a host."
+            } else {
+                "This client keeps the registration; sign in again with: openbutler login."
+            }));
             Ok(text)
         }
         // The host went away mid-exchange, or refused the sign-in it was
@@ -80,12 +87,12 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
         Err(error @ CliError::Client(ClientError::Unreachable { .. }))
         | Err(error @ CliError::Client(ClientError::Io(_)))
         | Err(error @ CliError::Client(ClientError::Frame(_))) => {
-            unreachable_note(data_dir, &error)
+            unreachable_note(data_dir, forget, &error)
         }
         Err(CliError::Client(ClientError::Refused(message)))
             if message == openbutler_protocol::SESSION_REFUSED =>
         {
-            remote::clear_session(data_dir).map_err(CliError::Backend)?;
+            drop_local(data_dir, forget)?;
             Ok(ui::info(
                 "The session was already gone; this client has no local copy.",
             ))
@@ -96,11 +103,21 @@ pub async fn run(data_dir: &Path) -> Result<String, CliError> {
     }
 }
 
+/// What a sign-out removes from this machine: always the credential, and
+/// under `--forget` the registration and account as well.
+fn drop_local(data_dir: &Path, forget: bool) -> Result<(), CliError> {
+    remote::clear_session(data_dir).map_err(CliError::Backend)?;
+    if forget {
+        remote::clear(data_dir).map_err(CliError::Backend)?;
+    }
+    Ok(())
+}
+
 /// The local half of a sign-out that could not reach the host: drop the
 /// credential and state only what this client knows - the removal and the
 /// endpoint that did not answer.
-fn unreachable_note(data_dir: &Path, error: &CliError) -> Result<String, CliError> {
-    remote::clear_session(data_dir).map_err(CliError::Backend)?;
+fn unreachable_note(data_dir: &Path, forget: bool, error: &CliError) -> Result<String, CliError> {
+    drop_local(data_dir, forget)?;
     let what = match error {
         CliError::Client(ClientError::Unreachable { endpoint, .. }) => endpoint.clone(),
         other => other.to_string(),

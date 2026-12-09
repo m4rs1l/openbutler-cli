@@ -703,7 +703,7 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
         }
         return Err(CliError::Start(format!(
             "No host is running and no local daemon executable sits next to {} (looked for {}). \
-             Install a host with `openbutler daemon enable`, or connect to one with \
+             Install the host package first (install.sh / install.ps1), or connect to one with \
              `openbutler connect <address> <user>`.",
             current.display(),
             sibling.display()
@@ -711,7 +711,7 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
     }
     Err(CliError::Start(
         "No host is running and no local daemon executable could be located. \
-         Install a host with `openbutler daemon enable`, or connect to one with \
+         Install the host package first (install.sh / install.ps1), or connect to one with \
          `openbutler connect <address> <user>`."
             .to_owned(),
     ))

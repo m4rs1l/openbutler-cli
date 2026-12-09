@@ -19,6 +19,7 @@
 use std::io::IsTerminal;
 use std::path::Path;
 
+use openbutler_client::ClientError;
 use openbutler_protocol::auth::LoginSuccess;
 use openbutler_protocol::{AccountFile, BackendTarget, ScreenLine};
 
@@ -121,7 +122,19 @@ pub async fn run_with_source(
     // unchanged address and is dropped when the target moves (that token
     // belongs to the old host).
     let previous = remote::load_target(data_dir).map_err(CliError::Backend)?;
-    let connection = Client::dial_remote(&address, data_dir).await?;
+    let connection = match Client::dial_remote(&address, data_dir).await {
+        Ok(connection) => connection,
+        // Nothing is registered yet at this point, so the connection
+        // rule's "registered host" sentence would be a lie: say what the
+        // address did instead.
+        Err(ClientError::Unreachable { endpoint, .. }) => {
+            return Err(CliError::Answer(format!(
+                "The host at {endpoint} did not answer. Check the address and that the host \
+                 is running, then try again."
+            )));
+        }
+        Err(error) => return Err(CliError::Client(error)),
+    };
     drop(connection);
     let saved = BackendTarget::new(host, port, device.clone(), stamp());
     let moved = previous

@@ -566,7 +566,7 @@ async fn logout_renders_the_hosts_line_and_keeps_the_registration() {
     store(&dir, addr);
     remote::save_account(&dir, &AccountFile::new("owner", "2026-12-05T00:00:00.000Z")).unwrap();
 
-    let text = logout::run(&dir).await.expect("sign-out succeeds");
+    let text = logout::run(&dir, false).await.expect("sign-out succeeds");
 
     // The sentence is the host's, rendered verbatim.
     assert!(
