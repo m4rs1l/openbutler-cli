@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    NotificationsCommand, OnOff, SessionsCommand, UserCommand, execute,
+    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute, remote,
 };
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
@@ -4228,6 +4228,80 @@ async fn restart_with_two_dead_doors_advises_starting_not_restarting() {
     assert!(
         !message.contains("Bring it back with"),
         "the advice must not loop back to restart: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The local door is a door: with no registration at all, `login` still
+/// signs this client in through the endpoint every other command
+/// derives - the machine's own pipe carries the sign-in the way a
+/// remote host would, and no session file is written because there is
+/// no remote route to store one for. Before this, `login` demanded a
+/// registration first ("This client has no host") while `info`
+/// answered on the very same door.
+#[tokio::test]
+async fn login_signs_in_on_the_local_door_without_a_registration() {
+    let dir = unique_dir("login-local");
+    let seen: Arc<std::sync::Mutex<Option<serde_json::Map<String, Value>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let recorded = Arc::clone(&seen);
+    let responder: Responder = Arc::new(move |request| match request.action.as_str() {
+        "login" => {
+            *recorded.lock().unwrap() = Some(request.payload.clone());
+            success(
+                request,
+                json!({
+                    "deviceId": "dev-local",
+                    "token": "obt_local_session",
+                    "expiresAt": "2026-12-27T09:00:00.000Z"
+                }),
+            )
+        }
+        "status" => success(
+            request,
+            json!({ "lines": [{ "tone": "plain", "text": "host line" }] }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let text = commands::login::run_with_source(
+        &dir,
+        Some("admin".to_owned()),
+        true,
+        &mut &b"piped secret\n"[..],
+        &mut ScriptedPrompt(Vec::new()),
+    )
+    .await
+    .expect("the local door answers without a registration");
+
+    assert!(
+        text.contains("Signed in on this machine as admin"),
+        "the local sign-in line: {text}"
+    );
+    assert!(
+        text.contains("host line"),
+        "the host's screen proves it: {text}"
+    );
+    let frame = seen
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the login frame reached the door");
+    assert_eq!(
+        frame.get("username").and_then(Value::as_str),
+        Some("admin"),
+        "the account travels with the frame"
+    );
+    assert_eq!(
+        frame.get("device").and_then(Value::as_str),
+        Some("local"),
+        "a door with no registration labels itself local"
+    );
+    assert!(
+        !dir.join(remote::CREDENTIAL_FILE).exists(),
+        "the local door needs no stored session"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
