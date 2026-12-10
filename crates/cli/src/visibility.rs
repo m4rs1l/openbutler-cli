@@ -19,7 +19,9 @@ use serde_json::Value;
 /// A subcommand that reaches the machine: no capability row of its own
 /// (local pairing or credential work, or a parent whose children carry
 /// the rows). Always shown.
-const LOCAL: &[&str] = &["connect", "help", "sessions", "daemon", "login", "logout"];
+const LOCAL: &[&str] = &[
+    "connect", "help", "sessions", "daemon", "executor", "login", "logout",
+];
 
 /// The capability every action behind a root subcommand needs.
 /// Unknown names default to visible (a new command never vanishes
@@ -54,6 +56,17 @@ pub fn daemon_capability(sub: &str) -> Option<&'static str> {
         "stop" | "restart" | "run" | "start" | "enable" | "uninstall" | "update" => {
             Some("host.manage")
         }
+        _ => None,
+    }
+}
+
+/// The capability an `executor <sub>` row needs - the same local
+/// process-management class as `daemon`: status is a read, start/stop
+/// manage this machine's background serve.
+pub fn executor_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "status" => Some("status.read"),
+        "start" | "stop" => Some("host.manage"),
         _ => None,
     }
 }
@@ -140,6 +153,7 @@ pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
     // The two parents: their children carry the rows, and a parent whose
     // every child is hidden goes with them.
     hide_children(&mut command, "daemon", keys, daemon_capability);
+    hide_children(&mut command, "executor", keys, executor_capability);
     hide_children(&mut command, "sessions", keys, sessions_capability);
     hide_children(&mut command, "config", keys, config_capability);
     command
@@ -374,6 +388,14 @@ mod tests {
             assert!(
                 name == "help" || daemon_capability(name).is_some(),
                 "daemon subcommand `{name}` has no visibility classification"
+            );
+        }
+        let executor = command.find_subcommand("executor").expect("executor row");
+        for row in executor.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || executor_capability(name).is_some(),
+                "executor subcommand `{name}` has no visibility classification"
             );
         }
         let sessions = command.find_subcommand("sessions").expect("sessions row");

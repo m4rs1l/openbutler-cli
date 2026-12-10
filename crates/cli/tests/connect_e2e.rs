@@ -537,8 +537,13 @@ async fn login_stores_the_session_and_the_account() {
     let account = std::fs::read_to_string(dir.join(remote::ACCOUNT_FILE)).expect("account file");
     assert!(account.contains("owner"), "the account names who signed in");
 
-    // Second sign-in defaults to the stored account: no username argument.
-    login::run_with_source(
+    // A repeat sign-in is refused by THIS client, before any dial:
+    // the credential this client holds is the session, so asking the
+    // host again would only mint a duplicate to replace. (A client
+    // that LOST its credential signs in freely - the host replaces.
+    // This is the owner's live-test finding: repeated logins answered
+    // success every time.)
+    let error = login::run_with_source(
         &dir,
         None,
         true,
@@ -546,17 +551,17 @@ async fn login_stores_the_session_and_the_account() {
         &mut Script::headless(),
     )
     .await
-    .expect("the stored account is asked for");
-    let frames = seen.lock().unwrap().clone();
-    let last_login = frames
-        .iter()
-        .rev()
-        .find(|frame| frame["action"] == "login")
-        .expect("the second sign-in sent a login frame");
+    .expect_err("the stored credential refuses the repeat sign-in");
     assert_eq!(
-        last_login["username"], "owner",
-        "the stored account travels with the retry"
+        error.to_string(),
+        "Already signed in on that device; sign out first (openbutler logout)."
     );
+    let frames = seen.lock().unwrap().clone();
+    let logins = frames
+        .iter()
+        .filter(|frame| frame["action"] == "login")
+        .count();
+    assert_eq!(logins, 1, "no second sign-in frame ever left the client");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
