@@ -737,6 +737,7 @@ fn run_meta(id: &str) -> openbutler_protocol::session::view::SessionMeta {
         reasoning_metadata_source: None,
         reasoning_titles: None,
         workspace_root: Some("/tmp/ws".to_owned()),
+        workspace_id: None,
         context_tokens: None,
         context_estimate_tokens: None,
         context_window_tokens: None,
@@ -811,6 +812,7 @@ fn attach_fixture() -> Value {
         },
         runtime: run_runtime(),
         saved_sessions: Vec::new(),
+        workspace: None,
     })
     .unwrap()
 }
