@@ -172,6 +172,11 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<DaemonCommand>,
     },
+    /// The origin executor's background service: spawn it, report it, or stop it.
+    Executor {
+        #[command(subcommand)]
+        command: Option<ExecutorCommand>,
+    },
     /// Stop the background host (same as `openbutler daemon stop`).
     Stop,
     /// Restart the background host (same as `openbutler daemon restart`).
@@ -497,6 +502,21 @@ pub enum KeysCommand {
     },
 }
 
+/// `openbutler executor` subcommands (faz8b): the origin-side
+/// background service's lifecycle. The verbs relay to the daemon
+/// binary (`openbutlerd executor --status|--shutdown`) — this client
+/// carries bytes, never decisions.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ExecutorCommand {
+    /// Spawn the executor service for this data dir (or repeat the
+    /// daemon's refusal when one already runs).
+    Start,
+    /// Report whether the executor service runs here.
+    Status,
+    /// Signal the executor service to stop.
+    Stop,
+}
+
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum DaemonCommand {
     /// Show the running host and its report.
@@ -563,6 +583,11 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                 commands::daemon::uninstall(data_dir, purge).await
             }
             DaemonCommand::Update => commands::daemon::update(data_dir).await,
+        },
+        Command::Executor { command } => match command.unwrap_or(ExecutorCommand::Status) {
+            ExecutorCommand::Start => commands::executor::start(data_dir).await,
+            ExecutorCommand::Status => commands::executor::status(data_dir).await,
+            ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {

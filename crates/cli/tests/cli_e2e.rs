@@ -4446,3 +4446,59 @@ async fn a_local_sign_out_revokes_over_the_pipe() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// --- the origin executor relay (faz8b task1) -----------------------------
+
+/// The relay contract: the daemon binary's exit class decides —0/2 are
+/// answers carried verbatim, anything else is a failure with the
+/// child's own words (the client computes no sentence of its own).
+#[tokio::test]
+async fn executor_status_carries_the_child_failure() {
+    let dir = unique_dir("executor-status-fail");
+    let error = openbutler_cli::commands::executor::status_with(&dir, Some(&failing_exe()))
+        .await
+        .expect_err("a failing control child is a failure, never an answer");
+    let message = error.to_string();
+    assert!(!message.is_empty(), "the failure names something");
+    assert!(
+        !message.contains("running (pid") && !message.contains("not running"),
+        "a failing child never renders an answer: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn executor_stop_carries_the_child_failure() {
+    let dir = unique_dir("executor-stop-fail");
+    let error = openbutler_cli::commands::executor::stop_with(&dir, Some(&failing_exe()))
+        .await
+        .expect_err("a failing control child is a failure, never an answer");
+    let message = error.to_string();
+    assert!(!message.is_empty(), "the failure names something");
+    assert!(
+        !message.contains("stopped") && !message.contains("not running"),
+        "a failing child never renders an answer: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn executor_start_asks_the_status_child_before_spawning() {
+    // The pre-spawn gate relays the daemon binary's own answer: a
+    // control child that fails means this start fails with ITS words —
+    // no spawn ever happens (the failing exe would die instantly anyway).
+    let dir = unique_dir("executor-start-gate");
+    let error = openbutler_cli::commands::executor::start_with(&dir, Some(&failing_exe()))
+        .await
+        .expect_err("a failing status child refuses the start");
+    let message = error.to_string();
+    assert!(!message.is_empty(), "the failure names something");
+    assert!(
+        !message.contains("Stop it with"),
+        "a refused start never renders the started screen: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

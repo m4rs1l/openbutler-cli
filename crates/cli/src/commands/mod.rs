@@ -10,6 +10,7 @@ pub mod config;
 pub mod connect;
 pub mod daemon;
 pub mod device;
+pub mod executor;
 pub mod info;
 pub mod keys;
 pub mod ledger;
