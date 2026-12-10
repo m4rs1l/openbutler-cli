@@ -69,21 +69,21 @@ fn default_data_dir() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir().join("AppData").join("Local"));
-        base.join("openbutler-daemon")
+        base.join("openbutlerd")
     }
     #[cfg(target_os = "macos")]
     {
         home_dir()
             .join("Library")
             .join("Application Support")
-            .join("openbutler-daemon")
+            .join("openbutlerd")
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let base = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir().join(".local").join("share"));
-        base.join("openbutler-daemon")
+        base.join("openbutlerd")
     }
 }
 
@@ -97,8 +97,18 @@ fn home_dir() -> PathBuf {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::canonical_absolute;
+    use super::{canonical_absolute, default_data_dir};
     use std::path::Path;
+
+    #[test]
+    fn the_default_data_directory_is_named_for_the_binary() {
+        // Must match the daemon's own default: a sibling legacy
+        // registration directory is never adopted by accident.
+        assert_eq!(
+            default_data_dir().file_name(),
+            Some(std::ffi::OsStr::new("openbutlerd"))
+        );
+    }
 
     #[test]
     fn relative_and_missing_paths_resolve_to_one_absolute_directory() {

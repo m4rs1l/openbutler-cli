@@ -117,9 +117,9 @@ Two rules decide where a command goes:
 ## Where things live
 
 - **Data directory**: `OPENBUTLER_DATA_DIR` when set, otherwise the platform
-  default (`%LOCALAPPDATA%\openbutler-daemon` on Windows,
-  `~/Library/Application Support/openbutler-daemon` on macOS,
-  `$XDG_DATA_HOME/openbutler-daemon` on Linux). Relative overrides resolve to
+  default (`%LOCALAPPDATA%\openbutlerd` on Windows,
+  `~/Library/Application Support/openbutlerd` on macOS,
+  `$XDG_DATA_HOME/openbutlerd` on Linux). Relative overrides resolve to
   a canonical absolute path before a host child is started. The name is shared
   with the host on purpose: both resolve the same directory by the same rule.
 - **Stored backend**: `backend.json` (host, port, username, device — no secret)
