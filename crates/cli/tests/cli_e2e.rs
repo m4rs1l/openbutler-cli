@@ -4348,6 +4348,47 @@ async fn login_signs_in_on_the_local_door_without_a_registration() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A client that already holds a live credential refuses the repeat
+/// sign-in HERE - before the password prompt, before any dial: the
+/// "already signed in" UX is this client's own state. The server
+/// side replaces instead (a client that lost its credential must
+/// recover), so the refusal can live locally without an orphan
+/// deadlock between a session the server holds and a credential the
+/// client does not.
+#[tokio::test]
+async fn login_with_a_stored_credential_refuses_before_dialing() {
+    let dir = unique_dir("login-stored");
+    remote::save_session(
+        &dir,
+        &remote::StoredSession {
+            session_id: "ses-STORED00001".to_owned(),
+            token: "obt_stored_token".to_owned(),
+            expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .expect("the stored session");
+
+    // No server behind this data dir: a dial would fail with an
+    // unreachable error, and the password path would hit the TTY
+    // refusal - the stored-credential refusal must come back before
+    // either, with nothing scripted to prompt.
+    let error = commands::login::run_with_source(
+        &dir,
+        Some("admin".to_owned()),
+        false,
+        &mut &b""[..],
+        &mut ScriptedPrompt(Vec::new()),
+    )
+    .await
+    .expect_err("a stored credential refuses the repeat sign-in");
+    assert_eq!(
+        error.to_string(),
+        "Already signed in on that device; sign out first (openbutler logout)."
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The stored-session loop end to end on the local door: a sign-in's
 /// token rides the next command as the opening frame, and the answer
 /// is the account's - the same exchange a remote registration has.

@@ -49,6 +49,18 @@ pub async fn run_with_source(
     source: &mut dyn std::io::BufRead,
     prompt: &mut dyn SecretPrompt,
 ) -> Result<String, CliError> {
+    // This client already holds a credential: the repeat sign-in is
+    // refused HERE, before the password prompt and before any dial.
+    // The server side REPLACES instead of refusing (a client that
+    // lost its credential must recover), so this local state is the
+    // only place the "already signed in" UX can live without an
+    // orphan deadlock between the session the server holds and the
+    // credential this client does not.
+    if remote::load_session(data_dir).ok().flatten().is_some() {
+        return Err(CliError::Answer(
+            "Already signed in on that device; sign out first (openbutler logout).".to_owned(),
+        ));
+    }
     let Some(username) = username.or_else(|| {
         remote::load_account(data_dir)
             .ok()
