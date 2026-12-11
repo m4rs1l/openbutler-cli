@@ -230,19 +230,12 @@ async fn persist_listen_on(
 /// death is diagnosed with the log's own words, a silent child past the
 /// deadline is killed so a retry never races a half-started process for
 /// the endpoint.
-/// Whether this CLI invocation uses the standard data directory (no
-/// `OPENBUTLER_DATA_DIR` override): the layout where the host owns
-/// its sign-in provisioning and the control plane belongs to start.
-fn standard_layout() -> bool {
-    std::env::var_os("OPENBUTLER_DATA_DIR").is_none_or(|value| value.is_empty())
-}
-
 /// The control plane is part of start on the standard layout: probe
 /// it, spawn the sibling `supervise` when it is not answering, and
 /// wait until it answers. A custom data dir is the operator's own
 /// layout — their registration, their plane, never ours to spawn.
 async fn ensure_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
-    if !standard_layout() {
+    if !crate::data_dir::standard_layout() {
         return Ok(());
     }
     if crate::client::Client::connect_local_plane(data_dir)
@@ -259,7 +252,7 @@ async fn ensure_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
         {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(POLL).await;
     }
     Err(CliError::Start(
         "Could not start the control plane; the agent computer lifecycle needs it. \
@@ -400,7 +393,7 @@ pub(crate) async fn spawn_and_wait(
                 retryable: false,
             });
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(POLL).await;
     }
 }
 

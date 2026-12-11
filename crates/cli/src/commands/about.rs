@@ -23,6 +23,7 @@ struct About {
 /// Asks the host and prints its lines.
 pub async fn run(data_dir: &Path) -> Result<String, CliError> {
     let result = super::ask(data_dir, "about.report").await?;
+    crate::visibility::persist(data_dir, &result);
     let about: About = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "about",
         source,

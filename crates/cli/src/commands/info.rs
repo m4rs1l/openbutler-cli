@@ -33,6 +33,7 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
         Err(error) => return stopped_screen(error, json),
     };
     let result = super::call_request(&mut client, super::status_request("status")).await?;
+    crate::visibility::persist(data_dir, &result);
     if json {
         return Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()));
     }

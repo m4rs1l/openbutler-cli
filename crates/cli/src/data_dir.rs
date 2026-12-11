@@ -19,6 +19,13 @@ pub fn data_dir() -> PathBuf {
     canonical_absolute(&dir)
 }
 
+/// Whether this CLI invocation uses the standard data directory (no
+/// `OPENBUTLER_DATA_DIR` override): the layout where the host owns
+/// its sign-in provisioning and the control plane belongs to start.
+pub(crate) fn standard_layout() -> bool {
+    std::env::var_os("OPENBUTLER_DATA_DIR").is_none_or(|value| value.is_empty())
+}
+
 /// Produces a stable absolute path, canonicalizing every existing prefix.
 pub fn canonical_absolute(path: &Path) -> PathBuf {
     let Ok(absolute) = std::path::absolute(path) else {

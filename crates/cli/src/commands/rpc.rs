@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use openbutler_protocol::{DaemonRequest, DaemonResponse};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::CliError;
 
@@ -37,6 +37,27 @@ pub(crate) fn shaped_object(action: &str, payload: &Value) -> DaemonRequest {
     shaped(action, fields)
 }
 
+/// The shared query-field shape for the ledger-shaped reads
+/// (`logs.query`, `audit.query`): `limit` always, each set text
+/// filter in the caller's order, then the oldest-first order only
+/// when asked for.
+pub(crate) fn query_fields(
+    limit: impl Into<Value>,
+    text_fields: &[(&'static str, &Option<String>)],
+    oldest: bool,
+) -> Vec<(&'static str, Value)> {
+    let mut fields: Vec<(&'static str, Value)> = vec![("limit", limit.into())];
+    for (name, value) in text_fields {
+        if let Some(text) = value {
+            fields.push((name, json!(text)));
+        }
+    }
+    if oldest {
+        fields.push(("order", json!("oldest")));
+    }
+    fields
+}
+
 /// Sends one stateless action and returns the daemon's `result` payload.
 ///
 /// Connection, correlation and envelope validation happen in the client;
@@ -47,12 +68,7 @@ pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
     let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     stamp_identity(&mut request);
     match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => {
-            // The host publishes its keys with the answer; remember them
-            // so the next help renders this account's own surface.
-            crate::visibility::persist(data_dir, &result);
-            Ok(result)
-        }
+        DaemonResponse::Success { result, .. } => Ok(result),
         DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
     }
 }
@@ -353,6 +369,65 @@ mod tests {
         assert!(
             violations.is_empty(),
             "dial and send through session/rpc (see DESIGN R1): {violations:?}"
+        );
+    }
+
+    /// Source scan: stdio and environment reads stay at the edges.
+    /// Handlers return text or write to injected writers; only the
+    /// composition root (`lib.rs` printing, `terminal.rs` prompting),
+    /// the interactive prompt paths, and the entry points that lock
+    /// stdin or check for a terminal touch stdio directly. The data
+    /// directory env is read only in `data_dir.rs` (the daemon exe
+    /// override in spawn, the executor/install-dir overrides, the
+    /// device label in connect, and uninstall's profile paths are
+    /// the documented exceptions).
+    #[test]
+    fn no_command_touches_stdio_or_env_around_the_edges() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest.join("src");
+        let rules: &[(&str, &[&str])] = &[
+            ("println!(", &["lib.rs", "commands/terminal.rs"]),
+            (
+                "stdin()",
+                &[
+                    "commands/terminal.rs",
+                    "commands/prompt.rs",
+                    "commands/run.rs",
+                    "commands/connect.rs",
+                    "commands/login.rs",
+                    "commands/user.rs",
+                    "commands/setup.rs",
+                    "commands/keys.rs",
+                    "commands/mcp.rs",
+                    "uninstall.rs",
+                ],
+            ),
+            (
+                "env::var",
+                &[
+                    "data_dir.rs",
+                    "commands/daemon/spawn.rs",
+                    "commands/connect.rs",
+                    "commands/executor.rs",
+                    "uninstall.rs",
+                ],
+            ),
+        ];
+        let mut violations = Vec::new();
+        for entry in walk(&src, &mut Vec::new()) {
+            if entry.ends_with("commands/rpc.rs") {
+                continue; // this scan's home carries the pattern literals
+            }
+            let text = std::fs::read_to_string(&entry).expect("read source");
+            for (pattern, allowed) in rules {
+                if text.contains(pattern) && !allowed.iter().any(|suffix| entry.ends_with(suffix)) {
+                    violations.push(format!("{}: {pattern}", entry.display()));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "stdio/env only at the documented edges: {violations:?}"
         );
     }
 

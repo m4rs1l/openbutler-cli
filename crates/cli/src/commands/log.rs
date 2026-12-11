@@ -17,6 +17,7 @@
 //! what the daemon actually applied.
 
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -59,6 +60,7 @@ pub async fn run(
     data_dir: &Path,
     args: Args,
     ensure: &dyn EnsureDaemon,
+    out: &mut dyn Write,
 ) -> Result<String, CliError> {
     let mut client = crate::commands::session::connect_for(data_dir, "logs.query", ensure).await?;
 
@@ -76,27 +78,26 @@ pub async fn run(
     let query = query_fields(&args);
     let result = call_fields(&mut client, "logs.query", query.clone()).await?;
     let mut seen = HashSet::new();
-    let mut out = render(&result, &mut seen)?;
+    let mut rendered = render(&result, &mut seen)?;
     if !args.follow {
-        if out.is_empty() {
-            out.push_str("No log records.\n");
+        if rendered.is_empty() {
+            rendered.push_str("No log records.\n");
         }
-        return Ok(out);
+        return Ok(rendered);
     }
 
     // The live view: same query, newest records, only unseen ones — each
     // batch printed as it arrives so a pipe consumer sees records live.
-    use std::io::Write;
-    print!("{out}");
-    let _ = std::io::stdout().flush();
-    out.clear();
+    let _ = write!(out, "{rendered}");
+    let _ = out.flush();
+    rendered.clear();
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let result = call_fields(&mut client, "logs.query", query.clone()).await?;
         let chunk = render(&result, &mut seen)?;
         if !chunk.is_empty() {
-            print!("{chunk}");
-            let _ = std::io::stdout().flush();
+            let _ = write!(out, "{chunk}");
+            let _ = out.flush();
         }
     }
 }
@@ -104,24 +105,19 @@ pub async fn run(
 /// The query payload: `limit` always, every filter that was set, and the
 /// order only when it differs from the host's newest-first default.
 fn query_fields(args: &Args) -> Vec<(&'static str, Value)> {
-    let mut fields: Vec<(&'static str, Value)> = vec![("limit", json!(args.limit))];
-    for (name, value) in [
-        ("level", &args.level),
-        ("event", &args.event),
-        ("session", &args.session),
-        ("code", &args.code),
-        ("category", &args.category),
-        ("since", &args.since),
-        ("until", &args.until),
-    ] {
-        if let Some(text) = value {
-            fields.push((name, json!(text)));
-        }
-    }
-    if args.oldest {
-        fields.push(("order", json!("oldest")));
-    }
-    fields
+    crate::commands::rpc::query_fields(
+        args.limit,
+        &[
+            ("level", &args.level),
+            ("event", &args.event),
+            ("session", &args.session),
+            ("code", &args.code),
+            ("category", &args.category),
+            ("since", &args.since),
+            ("until", &args.until),
+        ],
+        args.oldest,
+    )
 }
 
 /// One JSON object per line, in the host's order, skipping anything

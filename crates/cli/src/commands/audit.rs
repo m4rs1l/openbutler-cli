@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
@@ -68,27 +68,23 @@ pub async fn run(
 /// The query payload: `limit` always, every filter that was set, and the
 /// order only when it differs from the host's newest-first default.
 fn query_fields(args: &Args) -> Vec<(&'static str, Value)> {
-    let mut fields: Vec<(&'static str, Value)> = vec![("limit", json!(args.limit))];
-    for (name, value) in [
-        ("event", &args.action),
-        ("actor", &args.actor),
-        ("result", &args.result),
-        ("since", &args.since),
-        ("until", &args.until),
-    ] {
-        if let Some(text) = value {
-            fields.push((name, json!(text)));
-        }
-    }
-    if args.oldest {
-        fields.push(("order", json!("oldest")));
-    }
-    fields
+    crate::commands::rpc::query_fields(
+        args.limit,
+        &[
+            ("event", &args.action),
+            ("actor", &args.actor),
+            ("result", &args.result),
+            ("since", &args.since),
+            ("until", &args.until),
+        ],
+        args.oldest,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn args() -> Args {
         Args {

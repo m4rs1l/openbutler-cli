@@ -162,8 +162,6 @@ fn plane_sentence(answer: &serde_json::Value) -> String {
 /// the host spawns for itself before the ack - answers again.
 pub async fn restart_with(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    // The source's first line goes out before the stop (cli-main.ts L1675).
-    println!("Stopping active runs and saving sessions…");
     let mut client = crate::client::Client::connect(&data_dir).await?;
     let ack = call_on(
         &mut client,
@@ -181,7 +179,10 @@ pub async fn restart_with(data_dir: &Path) -> Result<String, CliError> {
                     call_request(&mut revived, status_request("restart-probe")).await?,
                 )?
                 .pid;
-                return Ok(render_restarted(pid));
+                return Ok(format!(
+                    "Stopping active runs and saving sessions…\n{}",
+                    render_restarted(pid)
+                ));
             }
             Err(ClientError::Unreachable { .. }) if tokio::time::Instant::now() < deadline => {}
             Err(ClientError::Unreachable { .. }) => {
@@ -265,6 +266,7 @@ pub(crate) async fn status_report(
         ),
     )
     .await?;
+    crate::visibility::persist(data_dir, &result);
     serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "status",
         source,

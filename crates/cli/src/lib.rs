@@ -713,6 +713,7 @@ pub(crate) async fn execute_with(
                     oldest,
                 },
                 ensure,
+                &mut std::io::stdout(),
             )
             .await
         }
@@ -929,11 +930,12 @@ pub enum CliError {
 /// Parses real arguments, runs one command, prints, and picks the exit code:
 /// 0 success, 1 command/daemon failure, 2 usage (clap's own exit).
 pub fn main_entry() -> std::process::ExitCode {
+    let data_dir = data_dir::data_dir();
     // Help is the visibility surface: one tree (cached keys hide their
     // rows) parses every argument and renders both help paths, so a
     // member's `--help` never lists what its keys do not cover.
     let matches = {
-        let tree = visibility::tree(&data_dir::data_dir());
+        let tree = visibility::tree(&data_dir);
         match tree.try_get_matches_from(std::env::args_os()) {
             Ok(matches) => matches,
             Err(error)
@@ -970,11 +972,11 @@ pub fn main_entry() -> std::process::ExitCode {
         // build, and every pipe, prints usage and stops.
         #[cfg(feature = "tui")]
         if std::io::stdout().is_terminal() {
-            return run_surface();
+            return run_surface(&data_dir);
         }
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
-        let mut tree = visibility::tree(&data_dir::data_dir());
+        let mut tree = visibility::tree(&data_dir);
         let _ = tree.write_long_help(&mut help);
         let _ = std::io::stdout().write_all(&help);
         let _ = std::io::stdout().write_all(b"\n");
@@ -996,37 +998,28 @@ pub fn main_entry() -> std::process::ExitCode {
             Command::Run { request } => {
                 let mut out = std::io::stdout();
                 let mut err = std::io::stderr();
-                run::run(
-                    &data_dir::data_dir(),
-                    run::RunOptions::new(request),
-                    &mut out,
-                    &mut err,
-                )
-                .await
-                .map(|()| 0)
+                run::run(&data_dir, run::RunOptions::new(request), &mut out, &mut err)
+                    .await
+                    .map(|()| 0)
             }
             // The foreground host owns this process's exit status.
             Command::Daemon {
                 command: Some(DaemonCommand::Run { listen, no_listen }),
-            } => commands::daemon::run_foreground(&data_dir::data_dir(), listen, no_listen).await,
+            } => commands::daemon::run_foreground(&data_dir, listen, no_listen).await,
             // The wizard prompts on the real stdio itself; it must not be
             // wrapped in the buffered `println!` path.
-            Command::Setup => commands::setup::run(&data_dir::data_dir())
-                .await
-                .map(|()| 0),
+            Command::Setup => commands::setup::run(&data_dir).await.map(|()| 0),
             // The manager prompts on the real stdio itself.
-            Command::Mcp { action } => {
-                commands::mcp::run(&data_dir::data_dir(), action, &DaemonStarter)
-                    .await
-                    .map(|text| {
-                        if !text.is_empty() {
-                            println!("{text}");
-                        }
-                        0
-                    })
-            }
+            Command::Mcp { action } => commands::mcp::run(&data_dir, action, &DaemonStarter)
+                .await
+                .map(|text| {
+                    if !text.is_empty() {
+                        println!("{text}");
+                    }
+                    0
+                }),
             other => {
-                let text = execute(other, &data_dir::data_dir()).await?;
+                let text = execute(other, &data_dir).await?;
                 println!("{text}");
                 Ok(0)
             }
@@ -1049,10 +1042,10 @@ pub fn main_entry() -> std::process::ExitCode {
 /// to say, so the refusal is one line on stderr and a non-zero exit, exactly
 /// like every other command that cannot reach its daemon.
 #[cfg(feature = "tui")]
-fn run_surface() -> std::process::ExitCode {
-    let data_dir = data_dir::data_dir();
-    let session = match openbutler_tui::session::Session::open(move || async move {
-        backend::ClientBackend::connect(&data_dir).await
+fn run_surface(data_dir: &std::path::Path) -> std::process::ExitCode {
+    let session = match openbutler_tui::session::Session::open({
+        let data_dir = data_dir.to_path_buf();
+        move || async move { backend::ClientBackend::connect(&data_dir).await }
     }) {
         Ok(session) => session,
         Err(error) => {

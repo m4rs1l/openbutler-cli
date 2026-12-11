@@ -41,8 +41,10 @@ pub async fn run(
                 &query,
                 limit,
                 offset,
-                include_outputs,
-                json,
+                SearchOptions {
+                    include_outputs,
+                    raw: json,
+                },
                 ensure,
             )
             .await
@@ -63,13 +65,18 @@ async fn list(data_dir: &Path) -> Result<String, CliError> {
 
 /// Asks the host to search the derived index and prints its screen, or the
 /// raw answer with `--json`; the CLI decides neither the rows nor the words.
+/// How a search answers: the host's screen, or the raw payload.
+struct SearchOptions {
+    include_outputs: bool,
+    raw: bool,
+}
+
 async fn search(
     data_dir: &Path,
     query: &str,
     limit: Option<i64>,
     offset: Option<i64>,
-    include_outputs: bool,
-    raw: bool,
+    options: SearchOptions,
     ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut fields: Vec<(&str, serde_json::Value)> = vec![("query", json!(query))];
@@ -79,7 +86,7 @@ async fn search(
     if let Some(value) = offset {
         fields.push(("offset", json!(value)));
     }
-    if include_outputs {
+    if options.include_outputs {
         fields.push(("includeOutputs", json!(true)));
     }
     let mut client =
@@ -90,7 +97,7 @@ async fn search(
             action: "session.search",
             source,
         })?;
-    if raw {
+    if options.raw {
         return serde_json::to_string_pretty(&answer).map_err(|source| CliError::Decode {
             action: "session.search",
             source,

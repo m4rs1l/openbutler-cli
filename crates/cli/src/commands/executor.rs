@@ -140,14 +140,24 @@ pub async fn start(data_dir: &Path) -> Result<String, CliError> {
     start_with(data_dir, None).await
 }
 
-/// Start with an explicit daemon executable — the test seam (`main`
-/// goes through [`start`]'s resolution).
-pub async fn start_with(data_dir: &Path, exe: Option<&Path>) -> Result<String, CliError> {
+/// The shared start-of-command resolution: canonical data dir plus
+/// the explicit exe when given, else the installed executor binary.
+fn resolve_exe(
+    data_dir: &Path,
+    exe: Option<&Path>,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let exe = match exe {
         Some(exe) => exe.to_owned(),
         None => resolve_executor_exe()?,
     };
+    Ok((data_dir, exe))
+}
+
+/// Start with an explicit daemon executable — the test seam (`main`
+/// goes through [`start`]'s resolution).
+pub async fn start_with(data_dir: &Path, exe: Option<&Path>) -> Result<String, CliError> {
+    let (data_dir, exe) = resolve_exe(data_dir, exe)?;
 
     // One executor per data dir: the daemon binary itself decides —
     // its sentence, its exit class — so ask before spawning.
@@ -191,11 +201,7 @@ pub async fn status(data_dir: &Path) -> Result<String, CliError> {
 
 /// Status with an explicit daemon executable — the test seam.
 pub async fn status_with(data_dir: &Path, exe: Option<&Path>) -> Result<String, CliError> {
-    let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    let exe = match exe {
-        Some(exe) => exe.to_owned(),
-        None => resolve_executor_exe()?,
-    };
+    let (data_dir, exe) = resolve_exe(data_dir, exe)?;
     let (code, stdout, stderr) = relay(&exe, &data_dir, "--status").await?;
     match code {
         Some(0) | Some(2) => Ok(stdout.trim().to_owned()),
@@ -211,11 +217,7 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
 
 /// Stop with an explicit daemon executable — the test seam.
 pub async fn stop_with(data_dir: &Path, exe: Option<&Path>) -> Result<String, CliError> {
-    let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    let exe = match exe {
-        Some(exe) => exe.to_owned(),
-        None => resolve_executor_exe()?,
-    };
+    let (data_dir, exe) = resolve_exe(data_dir, exe)?;
     let (code, stdout, stderr) = relay(&exe, &data_dir, "--shutdown").await?;
     match code {
         Some(0) | Some(2) => Ok(stdout.trim().to_owned()),

@@ -17,6 +17,7 @@ use std::pin::Pin;
 
 use openbutler_client::remote::{self, REGISTERED_SIGNED_OUT};
 use openbutler_client::{Client, ClientError, format_address};
+use openbutler_protocol::auth::LoginSuccess;
 use openbutler_protocol::{Exposure, SESSION_REFUSED};
 
 use crate::CliError;
@@ -152,6 +153,30 @@ pub async fn open_with(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result
     }
 }
 
+/// Stores a fresh sign-in: its session token and the account it
+/// named, so the next command presents them. One place, because
+/// `login`, `connect` and the transparent re-sign-in all end here.
+pub(crate) fn store_issued(
+    data_dir: &Path,
+    username: &str,
+    issued: &LoginSuccess,
+) -> Result<(), CliError> {
+    remote::save_session(
+        data_dir,
+        &remote::StoredSession {
+            session_id: issued.device_id.clone(),
+            token: issued.token.clone(),
+            expires_at: issued.expires_at.clone(),
+        },
+    )
+    .map_err(CliError::Backend)?;
+    remote::save_account(
+        data_dir,
+        &openbutler_protocol::AccountFile::new(username, stamp()),
+    )
+    .map_err(CliError::Backend)
+}
+
 /// Signs in with the stored identity: the account names who, the
 /// target (or this machine's own pipe, when no remote host is
 /// registered) says where, the prompt asks for the password once.
@@ -182,20 +207,7 @@ async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client
         None => ("local".to_owned(), Client::connect_local(data_dir).await?),
     };
     let issued = client.login(&account.username, &password, &device).await?;
-    remote::save_session(
-        data_dir,
-        &remote::StoredSession {
-            session_id: issued.device_id,
-            token: issued.token,
-            expires_at: issued.expires_at,
-        },
-    )
-    .map_err(CliError::Backend)?;
-    remote::save_account(
-        data_dir,
-        &openbutler_protocol::AccountFile::new(&account.username, stamp()),
-    )
-    .map_err(CliError::Backend)?;
+    store_issued(data_dir, &account.username, &issued)?;
     Ok(client)
 }
 
