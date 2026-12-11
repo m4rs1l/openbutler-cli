@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use super::spawn::{POLL, STOP_TIMEOUT, resolve_daemon_exe, start_status};
-use super::wire::{call_on, decode_status};
 use crate::CliError;
 use crate::client::ClientError;
+use crate::commands::rpc::{call_on, decode_status};
 use crate::commands::{self, call_request, status_request};
 
 /// `openbutler daemon status` — the host's report, as `info` renders it.

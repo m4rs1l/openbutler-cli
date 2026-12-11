@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::commands::rpc::call_fields;
 use crate::{ActionsCommand, CliError, EventsCommand};
 
 /// `events`: list, `retry <id>`, or `prune --older-than <d> [--yes]`.
@@ -56,7 +57,7 @@ async fn prune(
     yes: bool,
 ) -> Result<String, CliError> {
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result = crate::commands::daemon::call_fields(
+    let result = call_fields(
         &mut client,
         "ledger.prune",
         vec![
