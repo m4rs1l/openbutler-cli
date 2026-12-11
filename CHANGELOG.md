@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `executor start|status|stop` relay calls are now bounded: a hung
+  `openbutlerd executor` control child is killed after 15 s and
+  reported instead of blocking the CLI (and the readiness wait built
+  on it) forever.
+
 - TUI surface: a text delta for an index inside a windowed snapshot's
   unreceived gap (past the entries actually held, below the next
   append index) is now refused instead of being emitted and silently
