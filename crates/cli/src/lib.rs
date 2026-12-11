@@ -548,6 +548,10 @@ pub enum ExecutorCommand {
     Status,
     /// Signal the executor service to stop.
     Stop,
+    /// Register the executor to start at sign-in on this machine.
+    Enable,
+    /// Unregister the executor's sign-in entry on this machine.
+    Disable,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -621,6 +625,8 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             ExecutorCommand::Start => commands::executor::start(data_dir).await,
             ExecutorCommand::Status => commands::executor::status(data_dir).await,
             ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
+            ExecutorCommand::Enable => commands::executor::enable(data_dir).await,
+            ExecutorCommand::Disable => commands::executor::disable(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {
