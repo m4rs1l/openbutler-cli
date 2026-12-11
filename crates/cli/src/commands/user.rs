@@ -188,7 +188,7 @@ pub async fn add_from_stdin(
 
 /// One `user.add` ask once the password exists.
 async fn send_add(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     username: &str,
     password: &str,
     role: &str,

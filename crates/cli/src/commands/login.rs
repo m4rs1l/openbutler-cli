@@ -14,10 +14,10 @@ use std::path::Path;
 use openbutler_protocol::auth::LoginSuccess;
 
 use crate::CliError;
-use crate::client::Client;
 use crate::commands::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
 use crate::commands::prompt::{SecretPrompt, TerminalPrompt, read_password_line};
-use crate::remote;
+use openbutler_client::Client;
+use openbutler_client::remote;
 
 /// Runs `login`: dial the host (registered remote or the local pipe),
 /// authenticate, store the session and the account, and print one line
@@ -139,7 +139,7 @@ async fn run_signed_in(
         .unwrap_or_else(|| "local".to_owned());
     let mut client = match target.as_ref() {
         Some(target) => {
-            let address = crate::client::format_address(&target.host, target.port);
+            let address = openbutler_client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,
@@ -175,14 +175,14 @@ async fn verify_stored_session(data_dir: &Path, token: &str) -> Result<bool, Cli
     let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
     let mut client = match &target {
         Some(target) => {
-            let address = crate::client::format_address(&target.host, target.port);
+            let address = openbutler_client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,
     };
     match client.authenticate(token).await {
         Ok(()) => Ok(true),
-        Err(crate::client::ClientError::Refused(message))
+        Err(openbutler_client::ClientError::Refused(message))
             if message == openbutler_protocol::SESSION_REFUSED =>
         {
             Ok(false)

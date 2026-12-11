@@ -12,9 +12,9 @@ use std::path::Path;
 use openbutler_client::ClientError;
 use openbutler_protocol::ScreenLine;
 
-use crate::client::Client;
-use crate::remote::{self, REGISTERED_SIGNED_OUT};
 use crate::{CliError, ui};
+use openbutler_client::Client;
+use openbutler_client::remote::{self, REGISTERED_SIGNED_OUT};
 
 /// Runs `logout` against the registered backend.
 ///
@@ -35,7 +35,7 @@ pub async fn run(data_dir: &Path, forget: bool) -> Result<String, CliError> {
     // was issued on, the same exchange either way.
     let mut client = match target.as_ref() {
         Some(target) => {
-            let address = crate::client::format_address(&target.host, target.port);
+            let address = openbutler_client::format_address(&target.host, target.port);
             match Client::dial_remote(&address, data_dir).await {
                 Ok(client) => client,
                 Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),

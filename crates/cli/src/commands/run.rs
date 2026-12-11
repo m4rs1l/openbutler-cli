@@ -111,7 +111,7 @@ pub async fn run(
             tokio::select! {
                 interrupted = tokio::signal::ctrl_c() => {
                     let _ = interrupted;
-                    Ok::<Option<DaemonEvent>, crate::client::ClientError>(None)
+                    Ok::<Option<DaemonEvent>, openbutler_client::ClientError>(None)
                 }
                 event = client.next_event() => event.map(Some),
             }

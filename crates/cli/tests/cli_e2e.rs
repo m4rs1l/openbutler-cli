@@ -10,8 +10,9 @@ use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute, remote,
+    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute,
 };
+use openbutler_client::remote;
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
     MAX_DAEMON_FRAME_BYTES,
@@ -627,12 +628,12 @@ async fn a_registered_host_that_is_down_is_a_calm_state_line() {
         "test-device".to_owned(),
         "2026-11-27T09:00:00.000Z".to_owned(),
     );
-    let session = openbutler_cli::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "dev-1".to_owned(),
         token: "obt_test_session".to_owned(),
         expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
     };
-    openbutler_cli::remote::save(&dir, &target, &session).unwrap();
+    openbutler_client::remote::save(&dir, &target, &session).unwrap();
 
     let text = execute(Command::Info { json: false }, &dir).await.unwrap();
     assert!(
@@ -3517,12 +3518,12 @@ async fn backup_targets_the_stored_backend() {
     let dir = unique_dir("backup-remote");
     let target =
         openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
-    let session = openbutler_cli::client::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
         expires_at: "2099-01-01T00:00:00Z".to_owned(),
     };
-    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+    openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
     let error = execute(
         Command::Backup {
@@ -3554,12 +3555,12 @@ async fn daemon_update_on_a_down_registered_host_reports_it() {
     let dir = unique_dir("update-down-host");
     let target =
         openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
-    let session = openbutler_cli::client::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
         expires_at: "2099-01-01T00:00:00Z".to_owned(),
     };
-    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+    openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
     let error = execute(
         Command::Daemon {

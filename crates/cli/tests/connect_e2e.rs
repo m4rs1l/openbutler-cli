@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use futures_util::{SinkExt, StreamExt};
 use openbutler_cli::commands::connect::{self, SecretPrompt};
 use openbutler_cli::commands::{login, logout, session};
-use openbutler_cli::remote::{self, StoredSession};
 use openbutler_cli::{CliError, Command, execute};
+use openbutler_client::remote::{self, StoredSession};
 use openbutler_protocol::{
     AccountFile, BackendTarget, DaemonResponse, FrameDecoder, MAX_DAEMON_FRAME_BYTES,
     SESSION_REFUSED,
@@ -320,7 +320,7 @@ fn saving_again_replaces_the_credential_and_restores_private_permissions() {
     remote::save(&dir, &target, &session).unwrap();
     assert_eq!(
         remote::load(&dir).unwrap(),
-        Some(openbutler_cli::remote::StoredBackend { target, session })
+        Some(openbutler_client::remote::StoredBackend { target, session })
     );
 
     #[cfg(unix)]

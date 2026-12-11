@@ -137,7 +137,7 @@ pub fn parse_environment_path(stdout: &str) -> Option<(String, String)> {
 /// down and goes down with it. The answer is the plane's own payload; the
 /// wait gives its delayed exit time to land before the files go.
 pub(crate) async fn plane_uninstall(data_dir: &Path) -> Result<serde_json::Value, CliError> {
-    let mut client = crate::client::Client::connect_local_plane(data_dir).await?;
+    let mut client = openbutler_client::Client::connect_local_plane(data_dir).await?;
     let request = crate::commands::rpc::shaped("daemon.disable", Vec::new());
     let result = crate::commands::call_request(&mut client, request).await?;
     drop(client);

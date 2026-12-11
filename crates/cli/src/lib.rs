@@ -6,8 +6,6 @@
 
 //! the daemon through the same code these commands do, and neither crate owns the
 // other.
-pub use openbutler_client as client;
-pub use openbutler_client::remote;
 pub mod catalog;
 pub mod commands;
 pub mod data_dir;
@@ -897,7 +895,7 @@ pub enum CliError {
     /// The daemon did not answer (not running, wrong data dir, or a wire
     /// fault on the way).
     #[error("{0}")]
-    Client(#[from] client::ClientError),
+    Client(#[from] openbutler_client::ClientError),
     /// The daemon refused or the payload did not fit its contract.
     #[error("{0}")]
     Answer(String),

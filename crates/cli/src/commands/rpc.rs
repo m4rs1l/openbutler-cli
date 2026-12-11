@@ -127,7 +127,7 @@ pub(crate) fn status_request(label: &str) -> DaemonRequest {
 /// success/failure union live in exactly one place. Every shaped
 /// request is stamped with this client's identity on the way out.
 pub(crate) async fn call_request(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     mut request: DaemonRequest,
 ) -> Result<Value, CliError> {
     stamp_identity(&mut request);
@@ -142,7 +142,7 @@ pub(crate) async fn call_request(
 /// composed line. Identity transitions (sign-in, connect-and-sign-in)
 /// print it instead of pasting the status screen - the host states
 /// who this connection is, the client only renders it.
-pub async fn whoami_line(client: &mut crate::client::Client) -> Result<String, CliError> {
+pub async fn whoami_line(client: &mut openbutler_client::Client) -> Result<String, CliError> {
     let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "whoami");
     let result = call_request(client, request).await?;
     Ok(result
@@ -154,7 +154,7 @@ pub async fn whoami_line(client: &mut crate::client::Client) -> Result<String, C
 
 /// One request on an open connection, answered as the daemon's payload.
 pub(crate) async fn call_on(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     payload: Option<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
@@ -165,7 +165,7 @@ pub(crate) async fn call_on(
 /// One request with any number of payload fields (the envelope flattens
 /// them), answered as the daemon's payload.
 pub(crate) async fn call_fields(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     fields: Vec<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {

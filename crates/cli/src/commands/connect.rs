@@ -22,9 +22,9 @@ use openbutler_client::ClientError;
 use openbutler_protocol::BackendTarget;
 use openbutler_protocol::auth::LoginSuccess;
 
-use crate::client::{Client, format_address, parse_address};
-use crate::remote;
 use crate::{CliError, ui};
+use openbutler_client::remote;
+use openbutler_client::{Client, format_address, parse_address};
 
 pub use super::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
 pub(crate) use super::prompt::stamp;

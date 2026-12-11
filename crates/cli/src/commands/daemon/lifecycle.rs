@@ -5,10 +5,10 @@ use std::path::Path;
 
 use super::spawn::{POLL, STOP_TIMEOUT, resolve_daemon_exe, start_status};
 use crate::CliError;
-use crate::client::ClientError;
 use crate::commands::rpc::{call_on, decode_status};
 use crate::commands::session::EnsureDaemon;
 use crate::commands::{self, call_request, status_request};
+use openbutler_client::ClientError;
 
 /// `openbutler daemon status` — the host's report, as `info` renders it.
 pub async fn status(data_dir: &Path) -> Result<String, CliError> {
@@ -28,7 +28,7 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let registered =
         openbutler_client::remote::load_target(&data_dir).is_ok_and(|stored| stored.is_some());
-    let mut client = match crate::client::Client::connect(&data_dir).await {
+    let mut client = match openbutler_client::Client::connect(&data_dir).await {
         Ok(client) => client,
         Err(ClientError::Unreachable { .. }) => {
             if registered {
@@ -49,7 +49,7 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
         tokio::time::sleep(POLL).await;
-        match crate::client::Client::connect(&data_dir).await {
+        match openbutler_client::Client::connect(&data_dir).await {
             Ok(alive) => {
                 drop(alive);
             }
@@ -79,7 +79,7 @@ pub async fn stop(data_dir: &Path) -> Result<String, CliError> {
 /// client's.
 pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    match crate::client::Client::connect(&data_dir).await {
+    match openbutler_client::Client::connect(&data_dir).await {
         Ok(client) => {
             drop(client);
             restart_with(&data_dir).await
@@ -103,7 +103,7 @@ pub async fn restart(data_dir: &Path) -> Result<String, CliError> {
 /// same wire rule the host's own stop arm follows - the plane stops and
 /// starts the host, then hands the pid back.
 async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
-    let mut plane = match crate::client::Client::connect_control_plane(data_dir).await {
+    let mut plane = match openbutler_client::Client::connect_control_plane(data_dir).await {
         Ok(plane) => plane,
         // The restart advice belongs to a command that has not tried
         // yet; this one already did, so the sentence names both dead
@@ -128,7 +128,7 @@ async fn control_plane_restart(data_dir: &Path) -> Result<String, CliError> {
 /// with the ordinary sentence and a stopped host with its own - in its
 /// own words, never the restart renderer's.
 async fn control_plane_stop(data_dir: &Path) -> Result<String, CliError> {
-    let Ok(mut plane) = crate::client::Client::connect_control_plane(data_dir).await else {
+    let Ok(mut plane) = openbutler_client::Client::connect_control_plane(data_dir).await else {
         return Ok("Background host is not running.".to_owned());
     };
     let status = match call_on(&mut plane, "status", None).await {
@@ -162,7 +162,7 @@ fn plane_sentence(answer: &serde_json::Value) -> String {
 /// the host spawns for itself before the ack - answers again.
 pub async fn restart_with(data_dir: &Path) -> Result<String, CliError> {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    let mut client = crate::client::Client::connect(&data_dir).await?;
+    let mut client = openbutler_client::Client::connect(&data_dir).await?;
     let ack = call_on(
         &mut client,
         "stop",
@@ -173,7 +173,7 @@ pub async fn restart_with(data_dir: &Path) -> Result<String, CliError> {
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
         tokio::time::sleep(POLL).await;
-        match crate::client::Client::connect(&data_dir).await {
+        match openbutler_client::Client::connect(&data_dir).await {
             Ok(mut revived) => {
                 let pid = decode_status(
                     call_request(&mut revived, status_request("restart-probe")).await?,
@@ -292,7 +292,10 @@ pub async fn enable(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String
 /// login entry and goes down with it, then the program files go (the data
 /// only with `--purge`). Never starts a host to remove it.
 pub async fn uninstall(data_dir: &Path, purge: bool) -> Result<String, CliError> {
-    if crate::client::Client::connect_local(data_dir).await.is_ok() {
+    if openbutler_client::Client::connect_local(data_dir)
+        .await
+        .is_ok()
+    {
         return Err(CliError::Answer(
             "The host is still running; stop it first: openbutler daemon stop.".to_owned(),
         ));

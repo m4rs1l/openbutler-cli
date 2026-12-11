@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use super::lifecycle::{render_started, status_report};
 use crate::CliError;
-use crate::client::ClientError;
 use crate::commands::rpc::{call_on, decode_status};
 use crate::commands::{call_request, status_request};
+use openbutler_client::ClientError;
 
 /// Poll interval while waiting for the host to leave the endpoint (the
 /// source polls `status` at 250 ms in `requireBackgroundHost`).
@@ -151,7 +151,7 @@ pub(crate) async fn start_status(
     // One connection carries the whole start: the probe and the write.
     // The source could probe and write without a host (its files were the
     // CLI's); here both are the daemon's, so a single socket does the run.
-    let connected = match crate::client::Client::connect_local(data_dir).await {
+    let connected = match openbutler_client::Client::connect_local(data_dir).await {
         Ok(client) => Some(client),
         Err(ClientError::Unreachable { .. }) => None,
         Err(error) => return Err(CliError::Client(error)),
@@ -195,7 +195,7 @@ pub(crate) async fn start_status(
     // directly, and the same value is now the saved preference so every
     // later boot binds it as well (the source persisted before spawning;
     // the write is the daemon's here, so it lands once the host answers).
-    let mut client = crate::client::Client::connect_local(data_dir).await?;
+    let mut client = openbutler_client::Client::connect_local(data_dir).await?;
     let status = decode_status(call_request(&mut client, status_request("status")).await?)?;
     let saved = persist_listen_on(&mut client, listen.as_deref(), no_listen).await?;
     Ok(Started {
@@ -208,7 +208,7 @@ pub(crate) async fn start_status(
 /// Saves or clears the listener on an open connection and answers the
 /// stored value (`None` when nothing was persisted this run).
 async fn persist_listen_on(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     listen: Option<&str>,
     clear: bool,
 ) -> Result<Option<String>, CliError> {
@@ -238,7 +238,7 @@ async fn ensure_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
     if !crate::data_dir::standard_layout() {
         return Ok(());
     }
-    if crate::client::Client::connect_local_plane(data_dir)
+    if openbutler_client::Client::connect_local_plane(data_dir)
         .await
         .is_ok()
     {
@@ -246,7 +246,7 @@ async fn ensure_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
     }
     spawn_supervise(data_dir, exe)?;
     for _ in 0..20 {
-        if crate::client::Client::connect_local_plane(data_dir)
+        if openbutler_client::Client::connect_local_plane(data_dir)
             .await
             .is_ok()
         {

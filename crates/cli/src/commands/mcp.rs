@@ -13,11 +13,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::CliError;
-use crate::client::Client;
 use crate::commands::rpc::call_fields;
 use crate::commands::session::EnsureDaemon;
 use crate::commands::terminal::{StdTerm, Term, confirm, input, select};
 use crate::ui;
+use openbutler_client::Client;
 
 /// Runs the manager: `list` always works; `add`/`remove` and the bare menu
 /// need an interactive terminal (the source's own split). The list paths
