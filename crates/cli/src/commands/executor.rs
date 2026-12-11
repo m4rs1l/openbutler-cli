@@ -479,6 +479,7 @@ mod tests {
     #[tokio::test]
     async fn a_hung_executor_control_is_bounded_by_the_relay_timeout() {
         use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
 
         let dir = std::env::temp_dir().join(format!(
             "ob-relay-{}-{}",
