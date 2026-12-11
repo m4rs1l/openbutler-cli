@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::CliError;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the identity line and the facts it owns.
 #[derive(Deserialize)]
@@ -21,8 +22,12 @@ struct Answer {
 
 /// Asks the host who this connection is and prints the line; with
 /// `full`, the keys and this client's own registration follow.
-pub async fn run(data_dir: &Path, full: bool) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "whoami").await?;
+pub async fn run(
+    data_dir: &Path,
+    full: bool,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut client = crate::commands::session::connect_for(data_dir, "whoami", ensure).await?;
     let request = openbutler_protocol::DaemonRequest::new("whoami", "whoami");
     let result = crate::commands::call_request(&mut client, request).await?;
     let answer: Answer = serde_json::from_value(result).map_err(|source| CliError::Decode {

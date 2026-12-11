@@ -3150,9 +3150,15 @@ async fn user_add_sends_the_payload_and_prints_only_the_host_line() {
         "correct horse battery".to_owned(),
         "correct horse battery".to_owned(),
     ]);
-    let text = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
-        .await
-        .expect("add succeeds");
+    let text = openbutler_cli::commands::user::add(
+        &dir,
+        "owner",
+        "member",
+        &mut prompt,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect("add succeeds");
     assert_eq!(
         text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
@@ -3172,9 +3178,15 @@ async fn user_add_refuses_a_mismatch_before_anything_is_sent() {
         "correct horse battery".to_owned(),
         "something else".to_owned(),
     ]);
-    let error = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
-        .await
-        .expect_err("the two prompts must agree");
+    let error = openbutler_cli::commands::user::add(
+        &dir,
+        "owner",
+        "member",
+        &mut prompt,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect_err("the two prompts must agree");
     assert_eq!(
         error.to_string(),
         openbutler_cli::commands::user::MISMATCH,
@@ -3212,9 +3224,15 @@ async fn user_add_reads_one_line_from_stdin_and_keeps_inner_spaces() {
     });
     let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("  correct horse battery  \r\n");
-    let text = openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
-        .await
-        .expect("add succeeds");
+    let text = openbutler_cli::commands::user::add_from_stdin(
+        &dir,
+        "owner",
+        "member",
+        &mut source,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect("add succeeds");
     assert_eq!(
         text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
@@ -3231,10 +3249,15 @@ async fn user_add_refuses_empty_stdin_before_anything_is_sent() {
     let responder: Responder = Arc::new(|_request| panic!("nothing must be sent"));
     let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("\r\n");
-    let error =
-        openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
-            .await
-            .expect_err("an empty line is not a password");
+    let error = openbutler_cli::commands::user::add_from_stdin(
+        &dir,
+        "owner",
+        "member",
+        &mut source,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect_err("an empty line is not a password");
     assert_eq!(
         error.to_string(),
         openbutler_cli::commands::user::NO_STDIN_PASSWORD
@@ -4721,7 +4744,7 @@ async fn reauth_without_a_target_signs_in_over_the_pipe() {
     };
 
     let mut prompt = ScriptedPrompt(vec!["the-password".to_owned()]);
-    let mut client = commands::signin::open_with(&dir, &mut prompt)
+    let mut client = commands::session::open_with(&dir, &mut prompt)
         .await
         .expect("the pipe reauth signs in");
     let stored = remote::load_session(&dir)

@@ -1,20 +1,49 @@
-//! One place decides where a verb goes.
+//! The connection gate: where a verb goes, and which session it
+//! opens there.
 //!
-//! Every command used to answer "can I run this, and where?" with its own
-//! `if registered { ... } else { start ... }` - and every copy invented its
-//! own truth (one of them started a local host when the registered remote
-//! one was merely down). The rule now exists once, and the protocol's own
-//! exposure table is what a verb reads: a remote action dials the
-//! registered backend, a local action belongs to this machine, and a host
-//! that is registered but not answering is reported for what it is - the
-//! client never starts anything to cover for it.
+//! One place decides from the protocol's exposure table: a remote
+//! action dials the registered backend, a local action belongs to
+//! this machine, a registered host that is down is reported (never
+//! covered for by starting anything), and with nothing registered
+//! the host-shaped verbs bring this machine's host up through the
+//! [`EnsureDaemon`] port the composition root wires to the daemon
+//! lifecycle. Opening the session itself (the stored credential, or
+//! a transparent re-sign-in when a terminal is attached) lives here
+//! too, so `rpc::ask` and every verb share one door.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 
-use openbutler_client::{Client, ClientError};
-use openbutler_protocol::Exposure;
+use openbutler_client::remote::{self, REGISTERED_SIGNED_OUT};
+use openbutler_client::{Client, ClientError, format_address};
+use openbutler_protocol::{Exposure, SESSION_REFUSED};
 
 use crate::CliError;
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt, stamp};
+
+/// Bringing this machine's host up, for the verbs that may start it.
+/// The composition root wires the daemon lifecycle implementation;
+/// tests pass [`NoopEnsure`].
+pub trait EnsureDaemon {
+    fn ensure<'a>(
+        &'a self,
+        data_dir: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CliError>> + Send + 'a>>;
+}
+
+/// Never starts anything: the reconnect after it reports the host's
+/// own unreachable error. For tests and any caller that must not spawn.
+pub struct NoopEnsure;
+
+impl EnsureDaemon for NoopEnsure {
+    fn ensure<'a>(
+        &'a self,
+        _data_dir: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CliError>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
 
 /// Whether this data directory points at a registered backend.
 fn registered(data_dir: &Path) -> bool {
@@ -41,8 +70,12 @@ pub(crate) fn registration_refusal() -> CliError {
 /// - Nothing registered: the host-shaped verbs bring up this machine's
 ///   host first (the behaviour the source always had), while a local-only
 ///   verb keeps its own on-this-machine refusal.
-pub async fn connect_for(data_dir: &Path, action: &str) -> Result<Client, CliError> {
-    connect_for_sub(data_dir, action, None).await
+pub async fn connect_for(
+    data_dir: &Path,
+    action: &str,
+    ensure: &dyn EnsureDaemon,
+) -> Result<Client, CliError> {
+    connect_for_sub(data_dir, action, None, ensure).await
 }
 
 /// The connection one *subcommand* asks for: the catalog's per-command
@@ -53,6 +86,7 @@ pub async fn connect_for_sub(
     data_dir: &Path,
     action: &str,
     command: Option<&str>,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<Client, CliError> {
     let entry = openbutler_protocol::find(action)
         .ok_or_else(|| CliError::Answer(format!("Unknown action: {action}.")))?;
@@ -69,7 +103,7 @@ pub async fn connect_for_sub(
     if exposure == Exposure::Local && registered(data_dir) {
         return Err(registration_refusal());
     }
-    match crate::commands::signin::open(data_dir).await {
+    match open(data_dir).await {
         Ok(client) => Ok(client),
         Err(CliError::Client(ClientError::Unreachable { endpoint, .. }))
             if registered(data_dir) =>
@@ -81,11 +115,88 @@ pub async fn connect_for_sub(
         Err(CliError::Client(ClientError::Unreachable { .. })) => {
             // No registration: bring this machine's host up, exactly as
             // these verbs always did, then reconnect through the same rule.
-            crate::commands::daemon::start(data_dir, None, false).await?;
-            crate::commands::signin::open(data_dir).await
+            ensure.ensure(data_dir).await?;
+            open(data_dir).await
         }
         Err(error) => Err(error),
     }
+}
+
+/// Whether an error means "this client should sign in again" rather than
+/// "something is broken": the session is refused, or there is no session
+/// file next to a registration.
+pub fn is_reauthable(error: &ClientError) -> bool {
+    match error {
+        ClientError::Refused(message) => message == SESSION_REFUSED,
+        ClientError::Backend(message) => message == REGISTERED_SIGNED_OUT,
+        _ => false,
+    }
+}
+
+/// The connection every remote verb opens: the stored session when there
+/// is one, a transparent sign-in when a terminal is attached, otherwise
+/// the host's own refusal.
+pub async fn open(data_dir: &Path) -> Result<Client, CliError> {
+    open_with(data_dir, &mut TerminalPrompt).await
+}
+
+/// [`open`] with the prompt handed in, so a test drives the sign-in path
+/// without a real terminal (the product passes the terminal prompt).
+pub async fn open_with(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client, CliError> {
+    match Client::connect(data_dir).await {
+        Ok(client) => Ok(client),
+        Err(error) if is_reauthable(&error) && prompt.is_interactive() => {
+            reauth(data_dir, prompt).await
+        }
+        Err(error) => Err(CliError::Client(error)),
+    }
+}
+
+/// Signs in with the stored identity: the account names who, the
+/// target (or this machine's own pipe, when no remote host is
+/// registered) says where, the prompt asks for the password once.
+/// The login connection itself is already admitted, so it is the
+/// client the caller wanted.
+async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client, CliError> {
+    let account = remote::load_account(data_dir)
+        .map_err(CliError::Backend)?
+        .ok_or_else(|| {
+            CliError::Answer(
+                "This client has no stored account. Run: openbutler login <username>.".to_owned(),
+            )
+        })?;
+    let password = prompt.ask(&format!("Password for {}: ", account.username))?;
+    let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
+    let (device, mut client) = match &target {
+        Some(target) => {
+            let address = format_address(&target.host, target.port);
+            (
+                target.device.clone(),
+                Client::dial_remote(&address, data_dir).await?,
+            )
+        }
+        // No registered host: this profile lives on the local door —
+        // the same pipe `login` itself signs in through. Reaching it
+        // needs no registration; demanding one here dead-ended every
+        // command after a local session was revoked or expired.
+        None => ("local".to_owned(), Client::connect_local(data_dir).await?),
+    };
+    let issued = client.login(&account.username, &password, &device).await?;
+    remote::save_session(
+        data_dir,
+        &remote::StoredSession {
+            session_id: issued.device_id,
+            token: issued.token,
+            expires_at: issued.expires_at,
+        },
+    )
+    .map_err(CliError::Backend)?;
+    remote::save_account(
+        data_dir,
+        &openbutler_protocol::AccountFile::new(&account.username, stamp()),
+    )
+    .map_err(CliError::Backend)?;
+    Ok(client)
 }
 
 #[cfg(test)]
@@ -126,7 +237,13 @@ mod tests {
     /// An undeclared name is refused here, before any dial.
     #[tokio::test]
     async fn an_unknown_action_is_refused_without_a_connection() {
-        let error = match connect_for(Path::new("/nonexistent-data-dir"), "not.an.action").await {
+        let error = match connect_for(
+            Path::new("/nonexistent-data-dir"),
+            "not.an.action",
+            &NoopEnsure,
+        )
+        .await
+        {
             Ok(_) => panic!("an undeclared action must not dial"),
             Err(error) => error,
         };
@@ -169,7 +286,7 @@ mod tests {
         };
         openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
-        let error = match connect_for(&dir, "user.add").await {
+        let error = match connect_for(&dir, "user.add", &NoopEnsure).await {
             Ok(_) => panic!("the registered host is down"),
             Err(error) => error,
         };
@@ -207,7 +324,7 @@ mod tests {
         };
         openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
-        let error = match connect_for(&dir, "daemon.enable").await {
+        let error = match connect_for(&dir, "daemon.enable", &NoopEnsure).await {
             Ok(_) => panic!("a local verb cannot run against a registered host"),
             Err(error) => error,
         };
@@ -219,5 +336,28 @@ mod tests {
             other => panic!("expected the registration refusal, got {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod signin_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    /// The two sign-in states are reauthable; a broken connection is not -
+    /// retrying a password against an unreachable host would be a lie.
+    #[test]
+    fn only_the_sign_in_states_are_reauthable() {
+        assert!(is_reauthable(&ClientError::Refused(
+            SESSION_REFUSED.to_owned()
+        )));
+        assert!(is_reauthable(&ClientError::Backend(
+            REGISTERED_SIGNED_OUT.to_owned()
+        )));
+        assert!(!is_reauthable(&ClientError::Refused(
+            "Permission denied.".to_owned()
+        )));
+        assert!(!is_reauthable(&ClientError::Handshake));
     }
 }

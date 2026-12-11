@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use openbutler_cli::commands::connect::{self, SecretPrompt};
-use openbutler_cli::commands::{login, logout, signin};
+use openbutler_cli::commands::{login, logout, session};
 use openbutler_cli::remote::{self, StoredSession};
 use openbutler_cli::{CliError, Command, execute};
 use openbutler_protocol::{
@@ -626,7 +626,7 @@ async fn an_expired_session_prompts_once_and_signs_in_again() {
     remote::save_account(&dir, &AccountFile::new("owner", "2026-12-05T00:00:00.000Z")).unwrap();
 
     let mut prompt = Script::new(&["correct horse battery"]);
-    let client = signin::open_with(&dir, &mut prompt)
+    let client = session::open_with(&dir, &mut prompt)
         .await
         .expect("the refused session is re-entered with one prompt");
     drop(client);
@@ -664,13 +664,17 @@ async fn a_local_subcommand_refuses_a_registered_backend_before_dialing() {
     let (addr, _seen) = serve(1).await;
     store(&dir, addr);
 
-    let error =
-        match openbutler_cli::commands::target::connect_for_sub(&dir, "mcp.manage", Some("add"))
-            .await
-        {
-            Ok(_) => panic!("a local subcommand never dials a registered backend"),
-            Err(error) => error,
-        };
+    let error = match openbutler_cli::commands::session::connect_for_sub(
+        &dir,
+        "mcp.manage",
+        Some("add"),
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    {
+        Ok(_) => panic!("a local subcommand never dials a registered backend"),
+        Err(error) => error,
+    };
     let message = error.to_string();
     assert!(message.contains("Drop the registration"), "{message}");
 

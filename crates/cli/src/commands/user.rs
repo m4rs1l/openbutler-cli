@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 use crate::commands::prompt::{SecretPrompt, TerminalPrompt};
+use crate::commands::session::EnsureDaemon;
 
 pub use super::prompt::USER_TTY_REFUSAL as TTY_REFUSAL;
 pub use super::prompt::{MISMATCH, NO_STDIN_PASSWORD, collect_password, read_password_line};
@@ -59,20 +60,32 @@ pub enum Action {
 }
 
 /// Runs one account action through the host.
-pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    args: Args,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match args.action {
         Action::Add { username, role } => {
             if args.password_stdin {
-                add_from_stdin(data_dir, &username, &role, &mut std::io::stdin().lock()).await
+                add_from_stdin(
+                    data_dir,
+                    &username,
+                    &role,
+                    &mut std::io::stdin().lock(),
+                    ensure,
+                )
+                .await
             } else {
-                add(data_dir, &username, &role, &mut TerminalPrompt).await
+                add(data_dir, &username, &role, &mut TerminalPrompt, ensure).await
             }
         }
         Action::List { json } => {
             // One rule for the whole verb family: every `user.*` action
             // belongs to the backend (the protocol's exposure), so the
             // connection dials the registered host and never starts one.
-            let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.list", ensure).await?;
             let result = call_fields(&mut client, "user.list", vec![]).await?;
             if json {
                 to_pretty(
@@ -87,7 +100,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             // The host answers first: a dead host costs no prompts. Then
             // the old password proves the caller and the new one is typed
             // twice, before anything leaves this terminal.
-            let mut client = crate::commands::target::connect_for(data_dir, "user.passwd").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.passwd", ensure).await?;
             let mut prompt = TerminalPrompt;
             if !prompt.is_interactive() {
                 return Err(CliError::Answer(
@@ -107,7 +121,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Remove { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.remove").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.remove", ensure).await?;
             let result = call_fields(
                 &mut client,
                 "user.remove",
@@ -117,7 +132,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Disable { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.disable").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.disable", ensure).await?;
             let result = call_fields(
                 &mut client,
                 "user.disable",
@@ -127,7 +143,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Enable { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.enable").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.enable", ensure).await?;
             let result = call_fields(
                 &mut client,
                 "user.enable",
@@ -147,8 +164,9 @@ pub async fn add(
     username: &str,
     role: &str,
     prompt: &mut dyn SecretPrompt,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
+    let mut client = crate::commands::session::connect_for(data_dir, "user.add", ensure).await?;
     let password = collect_password(prompt, username)?;
     send_add(&mut client, username, &password, role).await
 }
@@ -161,8 +179,9 @@ pub async fn add_from_stdin(
     username: &str,
     role: &str,
     source: &mut dyn BufRead,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
+    let mut client = crate::commands::session::connect_for(data_dir, "user.add", ensure).await?;
     let password = read_password_line(source)?;
     send_add(&mut client, username, &password, role).await
 }

@@ -22,6 +22,7 @@ pub mod visibility;
 pub mod backend;
 
 use commands::run;
+use commands::session::EnsureDaemon;
 #[cfg(feature = "tui")]
 use std::io::IsTerminal;
 use std::io::Write;
@@ -588,14 +589,42 @@ pub enum DaemonCommand {
     Update,
 }
 
+/// The composition root's host bringer: the session gate's
+/// `EnsureDaemon` port, wired to the daemon lifecycle's own start.
+struct DaemonStarter;
+
+impl EnsureDaemon for DaemonStarter {
+    fn ensure<'a>(
+        &'a self,
+        data_dir: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), CliError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            commands::daemon::start(data_dir, None, false)
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
 /// Runs one command and returns its rendered stdout text.
 ///
 /// The data directory is a parameter (not a hidden env read) so tests can
 /// point the same code at a fixture endpoint; `main` passes the real one.
 pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
+    execute_with(command, data_dir, &DaemonStarter).await
+}
+
+/// [`execute`] with the host-bring-up port named: `main` passes the
+/// daemon lifecycle starter, tests pass a stub that never spawns.
+pub(crate) async fn execute_with(
+    command: Command,
+    data_dir: &std::path::Path,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match command {
         Command::Info { json } => commands::info::run(data_dir, json).await,
-        Command::Whoami { full } => commands::whoami::run(data_dir, full).await,
+        Command::Whoami { full } => commands::whoami::run(data_dir, full, ensure).await,
         Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
         Command::Events { command } => commands::ledger::events(data_dir, command).await,
         Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
@@ -611,11 +640,11 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             DaemonCommand::Start { listen, no_listen } => {
                 commands::daemon::start(data_dir, listen, no_listen).await
             }
-            DaemonCommand::Enable => commands::daemon::enable(data_dir).await,
+            DaemonCommand::Enable => commands::daemon::enable(data_dir, ensure).await,
             DaemonCommand::Uninstall { purge } => {
                 commands::daemon::uninstall(data_dir, purge).await
             }
-            DaemonCommand::Update => commands::daemon::update(data_dir).await,
+            DaemonCommand::Update => commands::daemon::update(data_dir, ensure).await,
         },
         Command::Executor { command } => match command.unwrap_or(ExecutorCommand::Status) {
             ExecutorCommand::Start => commands::executor::start(data_dir).await,
@@ -638,7 +667,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             )
             .await
         }
-        Command::Approve { index } => commands::approve::run(data_dir, index).await,
+        Command::Approve { index } => commands::approve::run(data_dir, index, ensure).await,
         Command::ListModels {
             provider,
             filter,
@@ -673,6 +702,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     follow,
                     oldest,
                 },
+                ensure,
             )
             .await
         }
@@ -696,6 +726,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     limit,
                     oldest,
                 },
+                ensure,
             )
             .await
         }
@@ -720,6 +751,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     kind,
                     json,
                 },
+                ensure,
             )
             .await
         }
@@ -751,6 +783,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     action,
                     password_stdin,
                 },
+                ensure,
             )
             .await
         }
@@ -765,7 +798,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         // gets the refusal sentence and no prompts.
         Command::Setup => commands::setup::run(data_dir).await.map(|()| String::new()),
 
-        Command::Mcp { action } => commands::mcp::run(data_dir, action).await,
+        Command::Mcp { action } => commands::mcp::run(data_dir, action, ensure).await,
         Command::Config { command } => match command {
             Some(ConfigCommand::Update { state }) => {
                 commands::config::set_update(data_dir, matches!(state, OnOff::On)).await
@@ -773,7 +806,9 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             None => commands::config::run(data_dir).await,
         },
         Command::About => commands::about::run(data_dir).await,
-        Command::Backup { command, json } => commands::backup::run(data_dir, json, command).await,
+        Command::Backup { command, json } => {
+            commands::backup::run(data_dir, json, command, ensure).await
+        }
 
         Command::Skills => commands::skills::run(data_dir).await,
         Command::Keys { command } => {
@@ -826,8 +861,8 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         } => commands::login::run(data_dir, username, password_stdin).await,
         Command::Logout { forget } => commands::logout::run(data_dir, forget).await,
         Command::Device { command } => match command {
-            DeviceCommand::List => commands::device::list(data_dir).await,
-            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
+            DeviceCommand::List => commands::device::list(data_dir, ensure).await,
+            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id, ensure).await,
         },
         // The buffered path (tests and callers without a terminal); the
         // binary streams a run straight to the real stdio.
@@ -970,7 +1005,7 @@ pub fn main_entry() -> std::process::ExitCode {
                 .map(|()| 0),
             // The manager prompts on the real stdio itself.
             Command::Mcp { action } => {
-                commands::mcp::run(&data_dir::data_dir(), action)
+                commands::mcp::run(&data_dir::data_dir(), action, &DaemonStarter)
                     .await
                     .map(|text| {
                         if !text.is_empty() {

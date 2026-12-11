@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::BackupCommand;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 use crate::{CliError, ui};
 
 /// Runs one backup verb and renders the host's own screen.
@@ -26,15 +27,19 @@ pub async fn run(
     data_dir: &Path,
     json: bool,
     command: Option<BackupCommand>,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     match command {
-        None => create(data_dir, json).await,
-        Some(BackupCommand::List) => print_lines(data_dir, "admin.backup-list", Vec::new()).await,
+        None => create(data_dir, json, ensure).await,
+        Some(BackupCommand::List) => {
+            print_lines(data_dir, "admin.backup-list", Vec::new(), ensure).await
+        }
         Some(BackupCommand::Delete { id }) => {
             print_lines(
                 data_dir,
                 "admin.backup-delete",
                 vec![("id", Value::String(id))],
+                ensure,
             )
             .await
         }
@@ -43,25 +48,27 @@ pub async fn run(
                 data_dir,
                 "admin.backup-restore",
                 vec![("id", Value::String(id))],
+                ensure,
             )
             .await
         }
         Some(BackupCommand::Schedule { action, every }) => match action.as_str() {
             // Status rides the roster answer, whose last line is the
             // schedule state the daemon composed.
-            "status" => print_lines(data_dir, "admin.backup-list", Vec::new()).await,
+            "status" => print_lines(data_dir, "admin.backup-list", Vec::new(), ensure).await,
             "enable" => {
                 let mut fields = vec![("enabled", Value::Bool(true))];
                 if let Some(seconds) = every {
                     fields.push(("everySeconds", Value::from(seconds)));
                 }
-                print_lines(data_dir, "settings.set-backup-schedule", fields).await
+                print_lines(data_dir, "settings.set-backup-schedule", fields, ensure).await
             }
             "disable" => {
                 print_lines(
                     data_dir,
                     "settings.set-backup-schedule",
                     vec![("enabled", Value::Bool(false))],
+                    ensure,
                 )
                 .await
             }
@@ -77,8 +84,9 @@ async fn print_lines(
     data_dir: &Path,
     action: &'static str,
     fields: Vec<(&str, Value)>,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, action).await?;
+    let mut client = crate::commands::session::connect_for(data_dir, action, ensure).await?;
     let result = call_fields(&mut client, action, fields).await?;
     let lines: Vec<ScreenLine> = result
         .get("lines")
@@ -92,10 +100,15 @@ async fn print_lines(
 
 /// Runs one snapshot and renders the host's own screen; `--json` carries
 /// the raw report (`path`, `entries`, `bytes`, `database`) instead.
-async fn create(data_dir: &Path, json: bool) -> Result<String, CliError> {
+async fn create(
+    data_dir: &Path,
+    json: bool,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     // `admin.backup` is a remote action; the connection rule decides the
     // dial (registered backend, or this machine's host).
-    let mut client = crate::commands::target::connect_for(data_dir, "admin.backup").await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "admin.backup", ensure).await?;
     let request = DaemonRequest::new("admin-backup", "admin.backup");
     let result = match client.call(&request).await? {
         DaemonResponse::Success { result, .. } => result,

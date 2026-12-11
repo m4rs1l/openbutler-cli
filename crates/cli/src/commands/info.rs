@@ -28,7 +28,7 @@ use crate::CliError;
 /// this client carries and the actions it knows ride along, so the host
 /// can compute the skew line and the compatibility advice itself.
 pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
-    let mut client = match crate::commands::signin::open(data_dir).await {
+    let mut client = match crate::commands::session::open(data_dir).await {
         Ok(client) => client,
         Err(error) => return stopped_screen(error, json),
     };

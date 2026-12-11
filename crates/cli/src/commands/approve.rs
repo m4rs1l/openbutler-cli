@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the finished screen lines.
 #[derive(Deserialize)]
@@ -19,8 +20,13 @@ struct Answer {
 }
 
 /// Asks the host and prints its lines.
-pub async fn run(data_dir: &Path, index: Option<u32>) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "auto_review.approve").await?;
+pub async fn run(
+    data_dir: &Path,
+    index: Option<u32>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "auto_review.approve", ensure).await?;
     let mut fields: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(index) = index {
         fields.push(("index", serde_json::Value::from(index)));

@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::CliError;
 use crate::client::Client;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 use crate::commands::terminal::{StdTerm, Term, confirm, input, select};
 use crate::ui;
 
@@ -22,7 +23,11 @@ use crate::ui;
 /// need an interactive terminal (the source's own split). The list paths
 /// return the host's finished text; the interactive paths write to the
 /// terminal themselves because prompts and answers interleave.
-pub async fn run(data_dir: &Path, action: Option<String>) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    action: Option<String>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     let action = match action.as_deref() {
         Some("list") => "list",
         Some("add") => "add",
@@ -36,7 +41,7 @@ pub async fn run(data_dir: &Path, action: Option<String>) -> Result<String, CliE
     };
     let mut term = StdTerm;
     if action == "list" || !std::io::stdin().is_terminal() {
-        let mut text = screen(&list(data_dir).await?);
+        let mut text = screen(&list(data_dir, ensure).await?);
         if action != "list" {
             text.push('\n');
             text.push_str(
@@ -65,9 +70,9 @@ pub async fn run(data_dir: &Path, action: Option<String>) -> Result<String, CliE
         }
         match wanted.as_str() {
             "done" => return Ok(String::new()),
-            "list" => print_lines(&mut term, &list(data_dir).await?),
-            "add" => add(data_dir, &mut term).await?,
-            "remove" => remove(data_dir, &mut term).await?,
+            "list" => print_lines(&mut term, &list(data_dir, ensure).await?),
+            "add" => add(data_dir, &mut term, ensure).await?,
+            "remove" => remove(data_dir, &mut term, ensure).await?,
             _ => {}
         }
         wanted.clear();
@@ -75,17 +80,21 @@ pub async fn run(data_dir: &Path, action: Option<String>) -> Result<String, CliE
 }
 
 /// One `mcp.manage` list call: the server set and the host's screen.
-async fn list(data_dir: &Path) -> Result<Value, CliError> {
-    let mut client = target_connect(data_dir, "list").await?;
+async fn list(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<Value, CliError> {
+    let mut client = target_connect(data_dir, "list", ensure).await?;
     call_fields(&mut client, "mcp.manage", vec![("command", json!("list"))]).await
 }
 
 /// Adds one server from prompted answers. Every answer is collected whole
 /// before the host sees it, so a half-configured server can never be saved.
-async fn add(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
+async fn add(
+    data_dir: &Path,
+    term: &mut StdTerm,
+    ensure: &dyn EnsureDaemon,
+) -> Result<(), CliError> {
     // The connection rule first: a registered backend refuses this local
     // command before a single question is asked.
-    let mut client = target_connect(data_dir, "add").await?;
+    let mut client = target_connect(data_dir, "add", ensure).await?;
     let Some(id) = input(term, "Server id (letters, digits, underscore, dash)") else {
         return Ok(());
     };
@@ -161,8 +170,12 @@ async fn add(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
 
 /// Removes one server after a confirmation; the empty set answers the
 /// source's own sentence instead of an empty menu.
-async fn remove(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
-    let listed = list(data_dir).await?;
+async fn remove(
+    data_dir: &Path,
+    term: &mut StdTerm,
+    ensure: &dyn EnsureDaemon,
+) -> Result<(), CliError> {
+    let listed = list(data_dir, ensure).await?;
     let ids: Vec<String> = listed["servers"]
         .as_array()
         .map(|servers| {
@@ -178,7 +191,7 @@ async fn remove(data_dir: &Path, term: &mut StdTerm) -> Result<(), CliError> {
     }
     // The connection rule before the questions: a registered backend
     // refuses this local command without a prompt being shown.
-    let mut client = target_connect(data_dir, "remove").await?;
+    let mut client = target_connect(data_dir, "remove", ensure).await?;
     let labels: Vec<&str> = ids.iter().map(String::as_str).collect();
     let Some(picked) = select(term, "Choose a server to remove", &labels) else {
         return Ok(());
@@ -229,8 +242,12 @@ fn http_server(slot: usize, url: &str, headers: Value) -> Value {
 /// One `mcp.manage` call with its payload fields.
 /// The connection `mcp.manage` asks for, decided by the subcommand's own
 /// exposure in the protocol catalog - one rule, read from the contract.
-async fn target_connect(data_dir: &Path, command: &str) -> Result<Client, CliError> {
-    crate::commands::target::connect_for_sub(data_dir, "mcp.manage", Some(command)).await
+async fn target_connect(
+    data_dir: &Path,
+    command: &str,
+    ensure: &dyn EnsureDaemon,
+) -> Result<Client, CliError> {
+    crate::commands::session::connect_for_sub(data_dir, "mcp.manage", Some(command), ensure).await
 }
 
 /// The host's lines as text, painted through this client's palette.

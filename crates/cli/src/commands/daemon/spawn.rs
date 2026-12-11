@@ -104,7 +104,7 @@ pub async fn start(
     // points at it - so a local spawn would start the wrong thing.
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     if openbutler_client::remote::load_target(&data_dir).is_ok_and(|stored| stored.is_some()) {
-        return Err(crate::commands::target::registration_refusal());
+        return Err(crate::commands::session::registration_refusal());
     }
     let exe = resolve_daemon_exe()?;
     // The control plane belongs to start on the standard layout: it

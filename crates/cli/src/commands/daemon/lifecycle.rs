@@ -7,6 +7,7 @@ use super::spawn::{POLL, STOP_TIMEOUT, resolve_daemon_exe, start_status};
 use crate::CliError;
 use crate::client::ClientError;
 use crate::commands::rpc::{call_on, decode_status};
+use crate::commands::session::EnsureDaemon;
 use crate::commands::{self, call_request, status_request};
 
 /// `openbutler daemon status` — the host's report, as `info` renders it.
@@ -276,8 +277,8 @@ pub(crate) async fn status_report(
 /// over the local pipe and prints the sentence the host answers. A quiet
 /// pipe means the host is down, so it is started first - the entry being
 /// registered is exactly the process that should be running anyway.
-pub async fn enable(data_dir: &Path) -> Result<String, CliError> {
-    let result = ask_live(data_dir, "daemon.enable").await?;
+pub async fn enable(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String, CliError> {
+    let result = ask_live(data_dir, "daemon.enable", ensure).await?;
     sentence_of(result, "daemon.enable")
 }
 
@@ -305,8 +306,8 @@ pub async fn uninstall(data_dir: &Path, purge: bool) -> Result<String, CliError>
 /// the release index now, stages a newer patch if there is one, applies
 /// it to itself and answers with its own sentence (the host-side pipeline
 /// chosen deliberately - the operator never reaches for a shell).
-pub async fn update(data_dir: &Path) -> Result<String, CliError> {
-    let result = ask_live(data_dir, "daemon.update").await?;
+pub async fn update(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String, CliError> {
+    let result = ask_live(data_dir, "daemon.update", ensure).await?;
     sentence_of(result, "daemon.update")
 }
 
@@ -314,8 +315,12 @@ pub async fn update(data_dir: &Path) -> Result<String, CliError> {
 /// registered host that is down is reported (never started over), an
 /// unregistered machine's host is brought up, and a local-only verb keeps
 /// its on-this-machine refusal.
-async fn ask_live(data_dir: &Path, action: &str) -> Result<serde_json::Value, CliError> {
-    let _ = crate::commands::target::connect_for(data_dir, action).await?;
+async fn ask_live(
+    data_dir: &Path,
+    action: &str,
+    ensure: &dyn EnsureDaemon,
+) -> Result<serde_json::Value, CliError> {
+    let _ = crate::commands::session::connect_for(data_dir, action, ensure).await?;
     commands::ask(data_dir, action).await
 }
 

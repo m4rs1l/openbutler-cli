@@ -17,7 +17,7 @@ use crate::CliError;
 /// here the success/failure union splits into `Ok(result)` or the daemon's
 /// own refusal sentence.
 pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
-    let mut client = crate::commands::signin::open(data_dir).await?;
+    let mut client = crate::commands::session::open(data_dir).await?;
     let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     stamp_identity(&mut request);
     match client.call(&request).await? {
@@ -38,7 +38,7 @@ pub async fn ask_with(
     action: &str,
     field: (&str, Value),
 ) -> Result<Value, CliError> {
-    let mut client = crate::commands::signin::open(data_dir).await?;
+    let mut client = crate::commands::session::open(data_dir).await?;
     let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     request.payload.insert(field.0.to_owned(), field.1);
     stamp_identity(&mut request);
