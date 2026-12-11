@@ -552,6 +552,8 @@ pub enum ExecutorCommand {
     Enable,
     /// Unregister the executor's sign-in entry on this machine.
     Disable,
+    /// Update the executor binary in place (checksum-verified).
+    Update,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -627,6 +629,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
             ExecutorCommand::Enable => commands::executor::enable(data_dir).await,
             ExecutorCommand::Disable => commands::executor::disable(data_dir).await,
+            ExecutorCommand::Update => commands::executor::update(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {

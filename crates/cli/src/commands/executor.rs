@@ -206,6 +206,17 @@ pub async fn disable_with(data_dir: &Path, exe: Option<&Path>) -> Result<String,
     relay_flag(data_dir, exe, "--disable").await
 }
 
+/// `openbutler executor update` — the binary fetches, verifies and
+/// swaps itself; this client only relays (packaging spec section 8).
+pub async fn update(data_dir: &Path) -> Result<String, CliError> {
+    update_with(data_dir, None).await
+}
+
+/// Update with an explicit executor executable (the test seam).
+pub async fn update_with(data_dir: &Path, exe: Option<&Path>) -> Result<String, CliError> {
+    relay_flag(data_dir, exe, "--update").await
+}
+
 /// One verb relayed to the executor binary: its stdout is the
 /// answer, its stderr the fallback — this client computes nothing.
 async fn relay_flag(data_dir: &Path, exe: Option<&Path>, flag: &str) -> Result<String, CliError> {
