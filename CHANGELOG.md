@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
 
+### Fixed
+
+- A bracketed IPv6 listen address (`[::1]:8317`) now registers,
+  stores and dials as the same host as bare `::1`: the parser
+  normalizes the brackets away, stored targets normalize on load,
+  and `host:port` composition re-brackets literals in one place.
+  Previously `connect [::1]:8317` missed the local-door bootstrap
+  (the bracketed host never read as this machine) and could drop a
+  live session as if the target had moved.
+
 ## [0.0.23] - 2026-12-11
 
 ### Changed
