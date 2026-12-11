@@ -79,8 +79,12 @@ pub fn load_target(data_dir: &Path) -> Result<Option<BackendTarget>, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(cannot_read(&target_path, &error.to_string())),
     };
-    let target: BackendTarget = serde_json::from_str(&raw)
+    let mut target: BackendTarget = serde_json::from_str(&raw)
         .map_err(|error| cannot_read(&target_path, &error.to_string()))?;
+    // A bracketed host on disk (`[::1]`) is the same machine as the bare
+    // form the parser stores today: normalize once at the read edge so
+    // every comparison downstream sees one spelling.
+    target.host = crate::client::normalize_host(&target.host).to_owned();
     Ok(Some(target))
 }
 
@@ -372,6 +376,16 @@ mod tests {
             .unwrap()
             .expect("the legacy username is taken as the account");
         assert_eq!(account.username, "olduser");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bracketed_stored_host_loads_normalized() {
+        let dir = fresh_dir("bracketed-host");
+        let bracketed = BackendTarget::new("[::1]", 8317, "laptop", "2026-12-05T00:00:00.000Z");
+        save_target(&dir, &bracketed).unwrap();
+        let loaded = load_target(&dir).unwrap().expect("stored target loads");
+        assert_eq!(loaded.host, "::1");
         let _ = fs::remove_dir_all(&dir);
     }
 

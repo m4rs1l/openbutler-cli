@@ -203,7 +203,10 @@ fn hide_children(
         for (name, hide) in &decision {
             if *hide {
                 hide_row(child, name);
-            } else {
+            } else if name != "help" {
+                // Clap's automatic `help` row is not a capability child:
+                // counting it would keep every parent visible forever,
+                // since it is never hidden above.
                 visible_children += 1;
             }
         }
@@ -354,6 +357,47 @@ mod tests {
                 "`daemon {hidden}` must be hidden:\n{text}"
             );
         }
+    }
+
+    /// Whether the parent row itself is hidden in the tree for `keys`.
+    fn parent_hidden(parent: &str, keys: &[String]) -> bool {
+        tree_for(Some(keys))
+            .find_subcommand(parent)
+            .map(|row| row.is_hide_set())
+            .expect("the parent row exists in the tree")
+    }
+
+    /// A parent whose every capability child is hidden goes with them -
+    /// clap's automatic `help` row must not count as a visible child,
+    /// or no parent could ever hide.
+    #[test]
+    fn parent_without_any_visible_child_is_hidden() {
+        let unrelated = ["notifications".to_owned()];
+        for parent in ["daemon", "executor", "sessions"] {
+            assert!(
+                parent_hidden(parent, &unrelated),
+                "`{parent}` must hide itself when none of its children are visible for the held keys"
+            );
+        }
+        // `config` is root-gated on status.read, so it needs that key to
+        // reach the children decision at all - its only child still
+        // needs settings.manage.
+        assert!(
+            parent_hidden("config", &["status.read".to_owned()]),
+            "`config` must hide itself when `update` is its only child and settings.manage is not held"
+        );
+        // One visible child keeps the parent.
+        assert!(
+            !parent_hidden("daemon", &["status.read".to_owned()]),
+            "`daemon` must stay visible while `status` is visible"
+        );
+        assert!(
+            !parent_hidden(
+                "config",
+                &["status.read".to_owned(), "settings.manage".to_owned()]
+            ),
+            "`config` must stay visible while `update` is visible"
+        );
     }
 
     /// The renamed verb keeps the row `status` had: same capability, so
