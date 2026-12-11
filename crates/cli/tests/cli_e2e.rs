@@ -203,6 +203,48 @@ fn serve_restarts(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<(
     })
 }
 
+/// Two sequential connections on one endpoint, both instances bound
+/// before the first dial (windows) so a refused first dial and the
+/// reauth/login dial behind it queue instead of racing teardown.
+/// For flows that reconnect once (dead-session verification, then the
+/// replacement sign-in).
+#[cfg(windows)]
+fn serve_twice(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let name = openbutler_protocol::endpoint::endpoint_for(&dir).socket_name();
+    let mut first_options = tokio::net::windows::named_pipe::ServerOptions::new();
+    first_options.first_pipe_instance(true);
+    let first = first_options.create(&name).unwrap();
+    let mut second_options = tokio::net::windows::named_pipe::ServerOptions::new();
+    second_options.first_pipe_instance(false);
+    let second = second_options.create(&name).unwrap();
+    tokio::spawn(async move {
+        for mut server in [first, second] {
+            server.connect().await.unwrap();
+            frame_loop(&mut server, responder.clone()).await;
+        }
+    })
+}
+
+#[cfg(not(windows))]
+fn serve_twice(dir: &Path, responder: Responder) -> tokio::task::JoinHandle<()> {
+    let dir = openbutler_cli::data_dir::canonical_absolute(dir);
+    let path = openbutler_protocol::endpoint::endpoint_for(&dir)
+        .target()
+        .clone();
+    let openbutler_protocol::endpoint::Endpoint::UnixSocket(path) = path else {
+        panic!("posix endpoint must be a unix socket");
+    };
+    let _ = std::fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            frame_loop(&mut stream, responder.clone()).await;
+        }
+    })
+}
+
 async fn frame_loop<S>(stream: &mut S, responder: Responder)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -4350,15 +4392,13 @@ async fn login_signs_in_on_the_local_door_without_a_registration() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A client that already holds a live credential refuses the repeat
-/// sign-in HERE - before the password prompt, before any dial: the
-/// "already signed in" UX is this client's own state. The server
-/// side replaces instead (a client that lost its credential must
-/// recover), so the refusal can live locally without an orphan
-/// deadlock between a session the server holds and a credential the
-/// client does not.
+/// A client that already holds a LIVE credential refuses the repeat
+/// sign-in after verifying it against the host, before any password
+/// prompt: the "already signed in" UX is this client's own state,
+/// earned by a credential the host still honors. (A credential the
+/// host refuses is dropped and replaced instead — next test.)
 #[tokio::test]
-async fn login_with_a_stored_credential_refuses_before_dialing() {
+async fn login_with_a_live_stored_credential_refuses_before_the_prompt() {
     let dir = unique_dir("login-stored");
     remote::save_session(
         &dir,
@@ -4369,11 +4409,14 @@ async fn login_with_a_stored_credential_refuses_before_dialing() {
         },
     )
     .expect("the stored session");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "auth" => success(request, json!({ "authenticated": true })),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve(&dir, responder);
 
-    // No server behind this data dir: a dial would fail with an
-    // unreachable error, and the password path would hit the TTY
-    // refusal - the stored-credential refusal must come back before
-    // either, with nothing scripted to prompt.
+    // The prompt is scripted empty: asking for a password would panic,
+    // so reaching the refusal proves the prompt never ran.
     let error = commands::login::run_with_source(
         &dir,
         Some("admin".to_owned()),
@@ -4382,11 +4425,79 @@ async fn login_with_a_stored_credential_refuses_before_dialing() {
         &mut ScriptedPrompt(Vec::new()),
     )
     .await
-    .expect_err("a stored credential refuses the repeat sign-in");
+    .expect_err("a live stored credential refuses the repeat sign-in");
     assert_eq!(
         error.to_string(),
         "Already signed in on that device; sign out first (openbutler logout)."
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stored credential the host refuses (revoked, expired, signed out
+/// elsewhere) must not strand the client behind its own refusal: the
+/// login drops it on the spot and signs in fresh through the same
+/// run. Before the liveness check, this state answered "Already
+/// signed in" forever - every path out needed a manual logout first.
+#[tokio::test]
+async fn login_with_a_dead_stored_credential_replaces_it() {
+    let dir = unique_dir("login-dead-stored");
+    remote::save_session(
+        &dir,
+        &remote::StoredSession {
+            session_id: "ses-DEAD00002".to_owned(),
+            token: "obt_dead".to_owned(),
+            expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .expect("the stored session");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "auth" => {
+            if request.get("token").and_then(Value::as_str) == Some("obt_dead") {
+                DaemonResponse::Failure {
+                    version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
+                    id: request.id.clone(),
+                    ok: false,
+                    error: openbutler_protocol::SESSION_REFUSED.to_owned(),
+                }
+            } else {
+                success(request, json!({ "authenticated": true }))
+            }
+        }
+        "login" => success(
+            request,
+            json!({
+                "deviceId": "dev-fresh",
+                "token": "obt_fresh",
+                "expiresAt": "2099-01-01T00:00:00.000Z"
+            }),
+        ),
+        "whoami" => success(
+            request,
+            json!({ "line": "admin (local) - admin - via pipe" }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    let _server = serve_twice(&dir, responder);
+
+    let text = commands::login::run_with_source(
+        &dir,
+        Some("admin".to_owned()),
+        true,
+        &mut &b"the-password\n"[..],
+        &mut ScriptedPrompt(Vec::new()),
+    )
+    .await
+    .expect("a dead stored credential is replaced, not refused");
+    assert!(
+        text.contains("admin (local) - admin - via pipe"),
+        "the fresh sign-in prints the host line: {text}"
+    );
+    let stored = remote::load_session(&dir)
+        .expect("the credential store reads")
+        .expect("a fresh session was stored");
+    assert_eq!(stored.token, "obt_fresh");
+    assert_eq!(stored.session_id, "dev-fresh");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

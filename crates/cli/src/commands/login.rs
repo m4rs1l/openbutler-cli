@@ -49,17 +49,27 @@ pub async fn run_with_source(
     source: &mut dyn std::io::BufRead,
     prompt: &mut dyn SecretPrompt,
 ) -> Result<String, CliError> {
-    // This client already holds a credential: the repeat sign-in is
-    // refused HERE, before the password prompt and before any dial.
-    // The server side REPLACES instead of refusing (a client that
-    // lost its credential must recover), so this local state is the
-    // only place the "already signed in" UX can live without an
-    // orphan deadlock between the session the server holds and the
-    // credential this client does not.
-    if remote::load_session(data_dir).ok().flatten().is_some() {
-        return Err(CliError::Answer(
-            "Already signed in on that device; sign out first (openbutler logout).".to_owned(),
-        ));
+    // A stored credential refuses the repeat sign-in only while it is
+    // ALIVE. When the host refuses it (revoked, expired, signed out
+    // elsewhere, or killed by a password change), the dead copy is
+    // dropped on the spot and this login proceeds to replace it —
+    // stranding the client behind a sign-out dance was the old
+    // behaviour. A host that cannot be reached proves nothing either
+    // way: the login attempt below dials anyway and surfaces that
+    // error itself.
+    if let Ok(Some(session)) = remote::load_session(data_dir) {
+        match verify_stored_session(data_dir, &session.token).await {
+            Ok(true) => {
+                return Err(CliError::Answer(
+                    "Already signed in on that device; sign out first (openbutler logout)."
+                        .to_owned(),
+                ));
+            }
+            Ok(false) => {
+                let _ = remote::clear_session(data_dir);
+            }
+            Err(_) => {}
+        }
     }
     let Some(username) = username.or_else(|| {
         remote::load_account(data_dir)
@@ -137,4 +147,29 @@ pub async fn run_with_source(
     // account, so whoami states it - composed by the host, printed
     // here, never recomposed.
     super::whoami_line(&mut client).await
+}
+
+/// Whether a stored credential still authenticates on the door this
+/// login would use (the registered remote host, else the local pipe).
+/// `Ok(false)` is the daemon's own session refusal — the one sentence
+/// a dead credential earns; any other failure is `Err` (unverifiable
+/// here, and the login attempt below surfaces it itself).
+async fn verify_stored_session(data_dir: &Path, token: &str) -> Result<bool, CliError> {
+    let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
+    let mut client = match &target {
+        Some(target) => {
+            let address = format!("{}:{}", target.host, target.port);
+            Client::dial_remote(&address, data_dir).await?
+        }
+        None => Client::connect_local(data_dir).await?,
+    };
+    match client.authenticate(token).await {
+        Ok(()) => Ok(true),
+        Err(crate::client::ClientError::Refused(message))
+            if message == openbutler_protocol::SESSION_REFUSED =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(CliError::Client(error)),
+    }
 }
