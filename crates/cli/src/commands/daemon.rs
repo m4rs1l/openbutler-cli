@@ -244,6 +244,7 @@ pub async fn run_foreground(
     no_listen: bool,
 ) -> Result<i32, CliError> {
     let exe = resolve_daemon_exe()?;
+    ensure_supervise(data_dir, &exe).await?;
     run_foreground_with(data_dir, &exe, listen, no_listen).await
 }
 
@@ -256,17 +257,10 @@ pub async fn run_foreground_with(
 ) -> Result<i32, CliError> {
     use std::process::Stdio;
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
-    ensure_supervise(&data_dir, exe).await?;
     let mut command = std::process::Command::new(exe);
     command.arg("run");
     // The child must resolve the same data directory this CLI resolved.
-    // On the standard layout the env stays unset: the host resolves
-    // the same default itself, and its boot-time provisioning (the
-    // sign-in entry) fires — forcing the env would read as a custom
-    // operator layout and suppress it.
-    if !standard_layout() {
-        command.env("OPENBUTLER_DATA_DIR", &data_dir);
-    }
+    command.env("OPENBUTLER_DATA_DIR", &data_dir);
     if let Some(spec) = listen {
         command.arg("--listen").arg(spec);
     }
@@ -309,6 +303,12 @@ pub async fn start(
         return Err(crate::commands::target::registration_refusal());
     }
     let exe = resolve_daemon_exe()?;
+    // The control plane belongs to start on the standard layout: it
+    // is the always-on parent the host lifecycle (and the agent
+    // computer) hangs off, so a start that leaves it down is a start
+    // that silently loses the sandbox lifecycle. Production entry
+    // only - `start_with` stays the pure host-spawn seam tests drive.
+    ensure_supervise(&data_dir, &exe).await?;
     start_with(&data_dir, &exe, listen, no_listen).await
 }
 
@@ -344,11 +344,6 @@ async fn start_status(
     listen: Option<String>,
     no_listen: bool,
 ) -> Result<Started, CliError> {
-    // The control plane belongs to start on the standard layout: it
-    // is the always-on parent the host lifecycle (and the agent
-    // computer) hangs off, so a start that leaves it down is a start
-    // that silently loses the sandbox lifecycle.
-    ensure_supervise(data_dir, exe).await?;
     // One connection carries the whole start: the probe and the write.
     // The source could probe and write without a host (its files were the
     // CLI's); here both are the daemon's, so a single socket does the run.
@@ -674,15 +669,10 @@ fn background_command(
 ) -> std::process::Command {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let mut command = std::process::Command::new(exe);
-    command.arg("run");
-    // Standard layout: no env (see run_foreground_with) — the host
-    // resolves the same default and its boot provisioning fires.
-    // A custom data dir is the operator's own layout and travels
-    // explicitly, as before.
-    if !standard_layout() {
-        command.env("OPENBUTLER_DATA_DIR", &data_dir);
-    }
-    command.current_dir(&data_dir);
+    command
+        .arg("run")
+        .env("OPENBUTLER_DATA_DIR", &data_dir)
+        .current_dir(&data_dir);
     // The cold-start preference goes straight to the child: the host's
     // write-only state is the daemon's, so the flag cannot be persisted
     // before the host exists.
