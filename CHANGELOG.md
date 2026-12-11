@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   machine acts), and `schedule enable|disable|status` drives the
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
+- Executor discovery and verbs: `executor start|status|stop` resolve
+  the standalone `openbutler-executor` binary (env override, sibling,
+  global bin directory, legacy daemon fallback), `enable|disable`
+  manage its sign-in registration, and `update` relays its
+  checksum-verified self-update. Attach declares this machine's
+  origin id, and a successful login start the executor best-effort
+  and says so.
 
 ### Fixed
 

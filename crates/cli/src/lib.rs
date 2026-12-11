@@ -11,6 +11,7 @@ pub use openbutler_client::remote;
 pub mod catalog;
 pub mod commands;
 pub mod data_dir;
+pub mod machine_id;
 pub mod settings;
 pub mod ui;
 pub mod uninstall;
@@ -549,6 +550,12 @@ pub enum ExecutorCommand {
     Status,
     /// Signal the executor service to stop.
     Stop,
+    /// Register the executor to start at sign-in on this machine.
+    Enable,
+    /// Unregister the executor's sign-in entry on this machine.
+    Disable,
+    /// Update the executor binary in place (checksum-verified).
+    Update,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -650,6 +657,9 @@ pub(crate) async fn execute_with(
             ExecutorCommand::Start => commands::executor::start(data_dir).await,
             ExecutorCommand::Status => commands::executor::status(data_dir).await,
             ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
+            ExecutorCommand::Enable => commands::executor::enable(data_dir).await,
+            ExecutorCommand::Disable => commands::executor::disable(data_dir).await,
+            ExecutorCommand::Update => commands::executor::update(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {
