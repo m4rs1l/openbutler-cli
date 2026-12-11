@@ -179,6 +179,13 @@ impl std::error::Error for Reject {}
 pub struct Surface {
     /// Absolute index of the oldest entry this client holds.
     window_start: i64,
+    /// Exclusive end of the window this client holds: the snapshot's
+    /// received entries (or a replace-all list) run up to here. Indices
+    /// from here to `append_base` were never received.
+    window_end: i64,
+    /// Absolute index the first append after a snapshot takes. Appended
+    /// entries run from here to `next_index`.
+    append_base: i64,
     /// Absolute index the next append takes.
     next_index: i64,
     /// What the bar already says, so a patch that changes nothing about it
@@ -219,12 +226,14 @@ impl Surface {
                     })
                     .collect();
                 self.window_start = start;
+                self.window_end = start + entries.len() as i64;
                 // A windowed snapshot carries the tail; `totalEntries` is the
                 // full length, and that - not the window's end - is where the
                 // host continues.
                 self.next_index = snapshot
                     .total_entries
                     .unwrap_or(start + entries.len() as i64);
+                self.append_base = self.next_index;
 
                 let head = head_of(&snapshot.session.meta);
                 self.head = Some(head.clone());
@@ -256,7 +265,9 @@ impl Surface {
                                 })
                                 .collect();
                             self.window_start = 0;
+                            self.window_end = list.len() as i64;
                             self.next_index = list.len() as i64;
+                            self.append_base = self.next_index;
                             changes.push(Change::Reset(list));
                         }
                         SessionEntriesPatch::Delta {
@@ -287,7 +298,16 @@ impl Surface {
                                 if delta.index < self.window_start {
                                     continue;
                                 }
-                                if delta.index >= self.next_index {
+                                // Received means held: inside the snapshot
+                                // window, or appended since it. An index in
+                                // the gap between the window's end and the
+                                // first append was never received, even
+                                // though it is below `next_index`.
+                                let received = (delta.index >= self.window_start
+                                    && delta.index < self.window_end)
+                                    || (delta.index >= self.append_base
+                                        && delta.index < self.next_index);
+                                if !received {
                                     return Err(Reject::Index {
                                         index: delta.index,
                                         next: self.next_index,
@@ -646,6 +666,66 @@ mod tests {
             !changes
                 .iter()
                 .any(|change| matches!(change, Change::AppendText { .. })),
+            "{changes:#?}"
+        );
+    }
+
+    /// A delta for an index inside the snapshot window's gap (past the
+    /// entries actually received, before the next append's index) names
+    /// an entry this client never held. It is refused like any other
+    /// unreceived delta, not emitted into a row that does not exist.
+    #[test]
+    fn a_delta_in_the_window_gap_is_refused_not_dropped() {
+        let mut surface = Surface::default();
+        collect(
+            &mut surface,
+            &snapshot(
+                r#"{"kind":"assistant","text":"a"},{"kind":"assistant","text":"b"}"#,
+                r#","entriesFrom":100,"totalEntries":200"#,
+            ),
+        );
+        // Index 101 was received (the window holds 100 and 101).
+        let changes = collect(
+            &mut surface,
+            &patch(&delta("", "", r#"{"index":101,"delta":"more"}"#), RUN),
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| matches!(change, Change::AppendText { index: 101, .. })),
+            "{changes:#?}"
+        );
+        // Index 150 sits in the gap: never received, yet below the next
+        // append index (200) the old guard accepted it.
+        let refused = surface
+            .apply(&patch(
+                &delta("", "", r#"{"index":150,"delta":"lost"}"#),
+                RUN,
+            ))
+            .expect_err("a delta in the unreceived gap is refused");
+        assert_eq!(
+            refused,
+            Reject::Index {
+                index: 150,
+                next: 200
+            }
+        );
+        // An append lands at 200, and a delta for it is received again.
+        let changes = collect(
+            &mut surface,
+            &patch(
+                &delta(
+                    r#"{"kind":"user","text":"new"}"#,
+                    "",
+                    r#"{"index":200,"delta":"fresh"}"#,
+                ),
+                RUN,
+            ),
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| matches!(change, Change::AppendText { index: 200, .. })),
             "{changes:#?}"
         );
     }

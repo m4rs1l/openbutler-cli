@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
 
+### Fixed
+
+- TUI surface: a text delta for an index inside a windowed snapshot's
+  unreceived gap (past the entries actually held, below the next
+  append index) is now refused instead of being emitted and silently
+  dropped by a board that has no such row. Received ranges are tracked
+  separately from the append index.
+
 ## [0.0.23] - 2026-12-11
 
 ### Changed
