@@ -23,7 +23,7 @@ use openbutler_client::ClientError;
 use openbutler_protocol::auth::LoginSuccess;
 use openbutler_protocol::{AccountFile, BackendTarget};
 
-use crate::client::{Client, parse_address};
+use crate::client::{Client, format_address, parse_address};
 use crate::remote::{self, StoredSession};
 use crate::{CliError, ui};
 
@@ -108,7 +108,7 @@ pub async fn run_with_source(
         )));
     };
     let (host, port) = parse_address(&target)?;
-    let address = format!("{host}:{port}");
+    let address = format_address(&host, port);
     let device = device_label();
 
     // The password guard runs before anything is written or dialed: a

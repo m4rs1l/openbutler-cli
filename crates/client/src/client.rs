@@ -501,19 +501,42 @@ fn request_timeout_ms(action: &str) -> u64 {
     }
 }
 
+/// The host as stored internally: square brackets are address syntax
+/// around an IP literal, never part of the host itself, so a stored
+/// `[::1]` and a bare `::1` name the same machine.
+pub(crate) fn normalize_host(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+/// The host as it appears inside a `host:port` composition: an IPv6
+/// literal is bracketed, a name or an IPv4 host is not.
+fn bracket_host(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
+/// The `host:port` string for a bare host and port.
+pub fn format_address(host: &str, port: u16) -> String {
+    format!("{}:{port}", bracket_host(host))
+}
+
 /// The `host:port` string a stored target dials.
 pub fn address_of(target: &BackendTarget) -> String {
-    format!("{}:{}", target.host, target.port)
+    format_address(&target.host, target.port)
 }
 
 /// The control plane's address: the stored backend's host plus the one
 /// pinned default from the protocol. The door's own port never derives
 /// it - a host on any port keeps the same plane address.
 pub fn control_plane_address(target: &BackendTarget) -> String {
-    format!(
-        "{}:{}",
-        target.host,
-        openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT
+    format_address(
+        &target.host,
+        openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT,
     )
 }
 
@@ -522,9 +545,10 @@ pub fn control_plane_address(target: &BackendTarget) -> String {
 /// (tailnet or loopback) is the server's business, not the client's.
 pub fn parse_address(spec: &str) -> Result<(String, u16), ClientError> {
     let trimmed = spec.trim();
-    let Some((host, port_text)) = trimmed.rsplit_once(':') else {
+    let Some((raw_host, port_text)) = trimmed.rsplit_once(':') else {
         return Err(ClientError::Address(spec.to_owned()));
     };
+    let host = normalize_host(raw_host);
     if host.is_empty()
         || port_text.is_empty()
         || port_text.len() > 5
@@ -576,6 +600,8 @@ fn is_this_machine(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     /// The sessionless bootstrap door: this machine answers on the pipe,
@@ -663,5 +689,43 @@ mod tests {
             local.contains("(data dir: C:\\data\\openbutler-daemon)"),
             "{local}"
         );
+    }
+
+    #[test]
+    fn parse_address_normalizes_bracketed_ipv6_hosts() {
+        assert_eq!(
+            parse_address("[::1]:8317").unwrap(),
+            ("::1".to_owned(), 8317)
+        );
+        assert_eq!(parse_address("::1:8317").unwrap(), ("::1".to_owned(), 8317));
+        assert_eq!(
+            parse_address("[2001:db8::1]:443").unwrap(),
+            ("2001:db8::1".to_owned(), 443)
+        );
+        assert_eq!(
+            parse_address("127.0.0.1:8317").unwrap(),
+            ("127.0.0.1".to_owned(), 8317)
+        );
+        assert!(parse_address("[]:8317").is_err());
+    }
+
+    #[test]
+    fn a_bracketed_loopback_address_opens_the_local_door() {
+        let (host, port) = parse_address("[::1]:8317").unwrap();
+        let target = openbutler_protocol::BackendTarget::new(
+            host,
+            port,
+            "pc".to_owned(),
+            "2026-12-06T00:00:00.000Z".to_owned(),
+        );
+        assert!(
+            uses_local_door(&target, None),
+            "a bracketed loopback registration is this machine's door"
+        );
+        // Composition re-brackets the literal, so the dialed URL keeps
+        // the one spelling every consumer parses the same way.
+        assert_eq!(address_of(&target), "[::1]:8317");
+        assert_eq!(format_address("::1", 8317), "[::1]:8317");
+        assert_eq!(format_address("127.0.0.1", 8317), "127.0.0.1:8317");
     }
 }

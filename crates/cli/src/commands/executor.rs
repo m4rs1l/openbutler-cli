@@ -114,6 +114,13 @@ fn invocation_args(exe: &Path, flag: Option<&str>) -> Vec<std::ffi::OsString> {
 /// How long `start` waits for the spawned serve to report running.
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long one executor control round trip may take before it is
+/// abandoned (and the child killed). The daemon's own control answers
+/// sit well inside it (its shutdown waits at most 5 s for the serve to
+/// die); the bound exists so a hung child cannot outlive every caller
+/// deadline built on top of this relay.
+const RELAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// `openbutler executor start` — spawn the serve (or repeat the daemon
 /// binary's refusal when one already runs) and wait until its status
 /// answers running.
@@ -252,25 +259,46 @@ async fn relay_flag(data_dir: &Path, exe: Option<&Path>, flag: &str) -> Result<S
 
 /// One `openbutlerd executor [flag]` round trip against the data dir:
 /// (exit code, stdout, stderr). The daemon binary owns the copy; this
-/// only moves bytes.
+/// only moves bytes. The child runs under `RELAY_TIMEOUT`: a control
+/// child that never answers is killed when the bound expires instead
+/// of blocking the caller (and the readiness loop above it) forever.
 async fn relay(
     exe: &Path,
     data_dir: &Path,
     flag: &str,
 ) -> Result<(Option<i32>, String, String), CliError> {
-    let exe = exe.to_owned();
-    let data_dir = data_dir.to_owned();
-    let flag = flag.to_owned();
-    let output = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&exe)
-            .args(invocation_args(&exe, Some(&flag)))
-            .env("OPENBUTLER_DATA_DIR", &data_dir)
-            .current_dir(&data_dir)
-            .output()
-    })
-    .await
-    .map_err(|error| CliError::Answer(format!("Could not run the executor control: {error}")))?
-    .map_err(|error| CliError::Answer(format!("Could not run the executor control: {error}")))?;
+    relay_with_timeout(exe, data_dir, flag, RELAY_TIMEOUT).await
+}
+
+async fn relay_with_timeout(
+    exe: &Path,
+    data_dir: &Path,
+    flag: &str,
+    timeout: std::time::Duration,
+) -> Result<(Option<i32>, String, String), CliError> {
+    let child = tokio::process::Command::new(exe)
+        .args(invocation_args(exe, Some(flag)))
+        .env("OPENBUTLER_DATA_DIR", data_dir)
+        .current_dir(data_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| {
+            CliError::Answer(format!("Could not run the executor control: {error}"))
+        })?;
+    let output = tokio::time::timeout(timeout, child.wait_with_output())
+        .await
+        .map_err(|_| {
+            CliError::Answer(format!(
+                "The executor control did not answer within {} seconds.",
+                timeout.as_secs()
+            ))
+        })?
+        .map_err(|error| {
+            CliError::Answer(format!("Could not run the executor control: {error}"))
+        })?;
     Ok((
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -351,7 +379,7 @@ fn render_started(running: &str) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::resolve_executor_exe_from;
+    use super::*;
     use std::path::{Path, PathBuf};
 
     fn touch(dir: &Path, name: &str) -> PathBuf {
@@ -443,5 +471,39 @@ mod tests {
             vec![OsString::from("--status")]
         );
         assert!(invocation_args(standalone, None).is_empty());
+    }
+
+    /// A control child that never answers must come back as a bounded
+    /// error, not hang the caller: the relay kills it at the timeout.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hung_executor_control_is_bounded_by_the_relay_timeout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ob-relay-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("hung-control");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("executable script");
+
+        let started = std::time::Instant::now();
+        let result =
+            relay_with_timeout(&script, &dir, "--status", Duration::from_millis(100)).await;
+        let elapsed = started.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        match result {
+            Ok(_) => panic!("a hung control child must not answer"),
+            Err(error) => assert!(
+                error.to_string().contains("did not answer within"),
+                "{error}"
+            ),
+        }
+        assert!(elapsed < Duration::from_secs(5), "relay took {elapsed:?}");
     }
 }

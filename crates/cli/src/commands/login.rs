@@ -139,7 +139,7 @@ async fn run_signed_in(
         .unwrap_or_else(|| "local".to_owned());
     let mut client = match target.as_ref() {
         Some(target) => {
-            let address = format!("{}:{}", target.host, target.port);
+            let address = crate::client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,
@@ -195,7 +195,7 @@ async fn verify_stored_session(data_dir: &Path, token: &str) -> Result<bool, Cli
     let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
     let mut client = match &target {
         Some(target) => {
-            let address = format!("{}:{}", target.host, target.port);
+            let address = crate::client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,

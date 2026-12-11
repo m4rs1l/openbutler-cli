@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.24] - 2026-12-11
+
 ### Added
 
 - `openbutler backup` gains subcommands: `list` shows the host's
@@ -23,7 +25,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   origin id, and a successful login start the executor best-effort
   and says so.
 
+### Fixed
+
+- `executor start|status|stop` relay calls are now bounded: a hung
+  `openbutlerd executor` control child is killed after 15 s and
+  reported instead of blocking the CLI (and the readiness wait built
+  on it) forever.
+
+- TUI surface: a text delta for an index inside a windowed snapshot's
+  unreceived gap (past the entries actually held, below the next
+  append index) is now refused instead of being emitted and silently
+  dropped by a board that has no such row. Received ranges are tracked
+  separately from the append index.
+
+- A bracketed IPv6 listen address (`[::1]:8317`) now registers,
+  stores and dials as the same host as bare `::1`: the parser
+  normalizes the brackets away, stored targets normalize on load,
+  and `host:port` composition re-brackets literals in one place.
+  Previously `connect [::1]:8317` missed the local-door bootstrap
+  (the bracketed host never read as this machine) and could drop a
+  live session as if the target had moved.
+
+- Help visibility: a parent command (`daemon`, `executor`, `sessions`,
+  `config`) whose every subcommand is hidden for the held capabilities
+  now hides itself too. Clap's automatic `help` subcommand was counted
+  as a visible child, which made the parent-hiding unreachable.
+
+- TUI batcher: a text run's flush deadline is now fixed when the run
+  opens. It was re-armed from the latest delta on every frame, so a
+  steady token stream postponed painting indefinitely instead of
+  flushing every 24 ms as intended.
+
 ## [0.0.23] - 2026-12-11
+
 
 ### Changed
 
