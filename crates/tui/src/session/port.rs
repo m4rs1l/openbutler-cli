@@ -21,7 +21,7 @@
 //!   `session.stop`, because a turn that was started on purpose is not
 //!   cancelled by closing a window.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openbutler_protocol::DaemonEvent;
 use tokio::sync::mpsc;
@@ -258,7 +258,7 @@ async fn drive<B, F, Fut>(
     loop {
         // Armed every pass: a text run that just opened gets its deadline, and
         // an idle loop gets a timer that will not fire.
-        let flush = tokio::time::sleep(batcher.wait());
+        let flush = tokio::time::sleep(batcher.wait(Instant::now()));
         tokio::pin!(flush);
 
         tokio::select! {
@@ -309,7 +309,7 @@ async fn drive<B, F, Fut>(
                 match surface.apply(&frame) {
                     Ok(list) => {
                         for change in list {
-                            for ready in batcher.take(change) {
+                            for ready in batcher.take(change, Instant::now()) {
                                 if send(&changes, ready).await.is_err() {
                                     return;
                                 }
@@ -393,11 +393,17 @@ struct Open {
     index: i64,
     stream: Stream,
     text: String,
+    /// When this run must be painted, fixed when the run opened: a later
+    /// delta joining the run never moves it, or a steady stream would
+    /// postpone the flush forever.
+    deadline: Instant,
 }
 
 impl Batcher {
-    /// Files one change and returns whatever may be painted now.
-    fn take(&mut self, change: Change) -> Vec<Change> {
+    /// Files one change and returns whatever may be painted now. `now`
+    /// is the caller's clock: a run's deadline is set from it when the
+    /// run opens and never moves while the run stays open.
+    fn take(&mut self, change: Change, now: Instant) -> Vec<Change> {
         match change {
             Change::AppendText {
                 index,
@@ -421,6 +427,7 @@ impl Batcher {
                         index,
                         stream,
                         text: delta,
+                        deadline: now + FLUSH_AFTER,
                     });
                     ready.shrink_to_fit();
                     ready
@@ -446,12 +453,12 @@ impl Batcher {
         }
     }
 
-    /// How long the loop may wait before it must flush again.
-    fn wait(&self) -> Duration {
-        if self.open.is_some() {
-            FLUSH_AFTER
-        } else {
-            IDLE
+    /// How long the loop may wait before it must flush again: the time
+    /// left until the open run's deadline, or the idle timer.
+    fn wait(&self, now: Instant) -> Duration {
+        match &self.open {
+            Some(open) => open.deadline.saturating_duration_since(now),
+            None => IDLE,
         }
     }
 }
@@ -750,7 +757,7 @@ mod tests {
         let mut batcher = Batcher::default();
         let mut ready = Vec::new();
         for _ in 0..200 {
-            ready.extend(batcher.take(append_text(0, "a")));
+            ready.extend(batcher.take(append_text(0, "a"), Instant::now()));
         }
         assert!(ready.is_empty(), "a run waits for its deadline: {ready:#?}");
 
@@ -775,8 +782,12 @@ mod tests {
     #[test]
     fn a_state_change_flushes_the_open_run_first() {
         let mut batcher = Batcher::default();
-        assert!(batcher.take(append_text(0, "half a sen")).is_empty());
-        let ready = batcher.take(Change::Run(RunView::default()));
+        assert!(
+            batcher
+                .take(append_text(0, "half a sen"), Instant::now())
+                .is_empty()
+        );
+        let ready = batcher.take(Change::Run(RunView::default()), Instant::now());
         assert_eq!(ready.len(), 2, "{ready:#?}");
         assert!(
             matches!(&ready[0], Change::AppendText { delta, .. } if delta == "half a sen"),
@@ -790,8 +801,12 @@ mod tests {
     #[test]
     fn a_delta_for_another_entry_does_not_reorder_the_transcript() {
         let mut batcher = Batcher::default();
-        assert!(batcher.take(append_text(0, "one")).is_empty());
-        let ready = batcher.take(append_text(1, "two"));
+        assert!(
+            batcher
+                .take(append_text(0, "one"), Instant::now())
+                .is_empty()
+        );
+        let ready = batcher.take(append_text(1, "two"), Instant::now());
         assert_eq!(ready.len(), 1, "the first entry goes first: {ready:#?}");
         assert!(
             matches!(&ready[0], Change::AppendText { index, delta, .. } if *index == 0 && delta == "one"),
@@ -809,9 +824,32 @@ mod tests {
     #[test]
     fn the_flush_deadline_is_only_armed_while_a_run_is_open() {
         let mut batcher = Batcher::default();
-        assert_eq!(batcher.wait(), IDLE, "an idle loop waits on the host");
-        batcher.take(append_text(0, "a"));
-        assert_eq!(batcher.wait(), FLUSH_AFTER, "a held run gets a deadline");
+        let opened = Instant::now();
+        assert_eq!(batcher.wait(opened), IDLE, "an idle loop waits on the host");
+        batcher.take(append_text(0, "a"), opened);
+        assert_eq!(
+            batcher.wait(opened),
+            FLUSH_AFTER,
+            "a held run gets a deadline"
+        );
+    }
+
+    /// The deadline is fixed when a run opens: a later delta joining the
+    /// same run must not push the flush out, or a steady stream would
+    /// never be painted until the byte cap or a pause.
+    #[test]
+    fn a_later_delta_does_not_postpone_the_flush_deadline() {
+        let mut batcher = Batcher::default();
+        let opened = Instant::now();
+        batcher.take(append_text(0, "a"), opened);
+        let joined = opened + Duration::from_millis(10);
+        batcher.take(append_text(0, "b"), joined);
+        assert_eq!(
+            batcher.wait(joined),
+            FLUSH_AFTER - Duration::from_millis(10),
+            "the deadline counts from the run's first delta"
+        );
+        assert_eq!(batcher.wait(opened + FLUSH_AFTER), Duration::ZERO);
     }
 
     /// A run that grows past the cap is released without waiting for the
@@ -819,8 +857,12 @@ mod tests {
     #[test]
     fn a_run_past_the_cap_is_released_at_once() {
         let mut batcher = Batcher::default();
-        assert!(batcher.take(append_text(0, &"x".repeat(16))).is_empty());
-        let ready = batcher.take(append_text(0, &"x".repeat(BATCH_BYTES)));
+        assert!(
+            batcher
+                .take(append_text(0, &"x".repeat(16)), Instant::now())
+                .is_empty()
+        );
+        let ready = batcher.take(append_text(0, &"x".repeat(BATCH_BYTES)), Instant::now());
         assert_eq!(ready.len(), 1, "{ready:#?}");
     }
     /// A host that takes a command and never answers must not freeze the

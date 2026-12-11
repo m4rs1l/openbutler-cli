@@ -15,7 +15,12 @@
 
 pub mod session;
 
-mod input;
+pub use theme::ThemeSaver;
+
+use input::{Key, esc_press, input_preview, key_command, read_key, submit_command};
+use render::*;
+use row::{Body, Row};
+use theme::{ACCENT, ON_ACCENT, SURFACE, THEMES, markdown_colors, palette};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,14 +28,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use opentui::prelude::*;
-use opentui::widget::{EditorAction, MarkdownColors};
+use opentui::widget::EditorAction;
 
 use session::{
     Approval, Change, Command, Entry, Head, Next, Question, RunView, SavedSession, Session, Stream,
-    Tone, Tool, ToolState,
+    Tone,
 };
 
-use input::{Key, esc_press, input_preview, key_command, read_key, submit_command};
+mod input;
+mod render;
+mod row;
+mod theme;
 
 /// How often the painted screen looks for new changes. Faster than a blink and
 /// slower than a token, with the text itself batched by the session core.
@@ -103,16 +111,6 @@ struct SlashState {
     selected: usize,
 }
 
-/// The one interactive colour, as legacy has it: the prompt, the selection bar
-/// and the running marker, and nothing else.
-const ACCENT: Color = Color::hex(0x7aa2f7);
-
-/// Text that sits on the accent bar.
-const ON_ACCENT: Color = Color::hex(0x000000);
-
-/// The flat panel a popup or a menu is drawn on.
-const SURFACE: Color = Color::hex(0x1e1e1e);
-
 /// How wide a popup may grow. Fixed like legacy's: a panel wider than this
 /// reads as a page, not as a popup.
 const PANEL_MAX: i32 = 72;
@@ -129,136 +127,6 @@ const NOTICE_LIFE: Duration = Duration::from_secs(6);
 /// How many search rows the modal shows at once: a screen of them, so the
 /// count line and the footer still fit.
 const SEARCH_ROWS: usize = 8;
-
-/// What a transcript row draws: styled text, or markdown for an answer.
-#[derive(Clone)]
-enum Body {
-    Text(Text),
-    Markdown(Markdown),
-}
-
-/// One transcript block: the widget it is drawn with, the text it currently
-/// holds, and the dimming it was born with so the veil can be lifted exactly.
-///
-/// The block is wrapped in its own view because legacy puts one blank row after
-/// every entry; without it the transcript reads as one dense log.
-#[derive(Clone)]
-struct Row {
-    /// The block itself, carrying the blank row after it.
-    view: View,
-    body: RefCell<Body>,
-    text: Rc<RefCell<String>>,
-    dim: bool,
-    /// Whether this one row is open, apart from the global setting Ctrl+O
-    /// flips: legacy opens the row under the pointer, not the whole chat.
-    open: Cell<bool>,
-    /// The entry it was built from, kept current with every streamed delta so a
-    /// rebuild draws what is actually on screen, not the first fragment.
-    entry: RefCell<Entry>,
-}
-
-impl Row {
-    /// Grows the row with a streamed delta. An answer keeps its markdown, so a
-    /// list that arrives token by token is re-rendered as one list instead of a
-    /// wall of asterisks.
-    ///
-    /// The delta lands in the entry too: a later rebuild (Ctrl+O, `/thinking`)
-    /// draws from the entry, and one that still held only the first fragment
-    /// would throw the rest of the answer away.
-    fn grow(&self, delta: &str, visible: bool) {
-        let mut text = self.text.borrow_mut();
-        text.push_str(delta);
-        if let Entry::Assistant { text: held } | Entry::Reasoning { text: held, .. } =
-            &mut *self.entry.borrow_mut()
-        {
-            held.push_str(delta);
-        }
-        if !visible {
-            return;
-        }
-        match &*self.body.borrow() {
-            Body::Markdown(markdown) => {
-                markdown.set_markdown(text.clone()).streaming(true);
-            }
-            Body::Text(text_widget) => {
-                text_widget.set_text(text.clone());
-            }
-        }
-    }
-
-    /// Replaces the row's content with a finished entry.
-    fn set(&self, entry: &Entry, expanded: bool) {
-        let text = text_of_entry(entry);
-        *self.text.borrow_mut() = text.clone();
-        *self.entry.borrow_mut() = entry.clone();
-        match &*self.body.borrow() {
-            Body::Markdown(markdown) => {
-                markdown.set_markdown(text).streaming(false);
-            }
-            Body::Text(text_widget) => {
-                text_widget.set_text(content_of(entry, expanded));
-            }
-        }
-    }
-
-    /// Dims the row while a popup is over it, and puts back exactly the
-    /// dimming it was born with when the popup closes.
-    fn shade(&self, app: &App, veiled: bool) {
-        let dark = veiled || self.dim;
-        match &*self.body.borrow() {
-            Body::Text(text) => {
-                if dark {
-                    text.dim();
-                } else {
-                    text.attributes(Attributes::NONE);
-                }
-            }
-            Body::Markdown(markdown) => {
-                markdown.colors(markdown_colors(app, dark));
-            }
-        }
-    }
-}
-
-/// The markdown palette, muted when the row is veiled or is background noise.
-fn markdown_colors(app: &App, dimmed: bool) -> MarkdownColors {
-    let theme = app.theme();
-    let mut colors = MarkdownColors::from_theme(&theme);
-    if dimmed {
-        colors.text = theme.muted;
-        colors.heading = theme.muted;
-        colors.emphasis = theme.muted;
-        colors.marker = theme.muted;
-        colors.rule = theme.muted;
-        colors.link = theme.muted;
-    }
-    colors
-}
-
-/// The themes the operator can pick, in legacy's order.
-const THEMES: [&str; 3] = ["dark", "light", "system"];
-
-/// Where the chosen theme is remembered between runs.
-pub type ThemeSaver = Box<dyn Fn(&str)>;
-
-/// The palette behind a theme name. `system` follows the terminal's own
-/// colours, which is what the surface does by default.
-fn palette(name: &str) -> Theme {
-    let mut theme = match name {
-        "dark" => Theme::dark(),
-        "light" => Theme::light(),
-        _ => Theme::terminal(),
-    };
-    // The surface's own rules over any palette: one accent, a flat panel, and
-    // no fill behind the composer - a blue focus ring is not part of the look.
-    theme.accent = ACCENT;
-    theme.surface = SURFACE;
-    theme.focus = Color::DEFAULT_FOREGROUND;
-    theme.cursor = Color::DEFAULT_FOREGROUND;
-    theme.input_bg = Color::TRANSPARENT;
-    theme.input_focused_bg = Color::TRANSPARENT;
-    theme
-}
 
 /// The screen, and what it knows about the session.
 pub struct Board {
@@ -1902,301 +1770,6 @@ fn drain(app: &App, board: &mut Board, session: &Rc<RefCell<Session>>) {
         app.request_redraw();
     }
 }
-
-/// What the empty state says under the product name: what the host is and
-/// which chat is open.
-fn headline_for(head: Option<&Head>) -> String {
-    match head {
-        Some(head) => {
-            let model = head.model.trim();
-            let name = if head.title.trim().is_empty() {
-                head.id.as_str()
-            } else {
-                head.title.trim()
-            };
-            if model.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{model} · {name}")
-            }
-        }
-        None => "connecting".to_owned(),
-    }
-}
-
-/// The hairline that replaces the greeting once the chat has entries: the chat
-/// on the left, the model on the right, one dim rule between them.
-fn hairline_for(head: Option<&Head>, width: usize) -> String {
-    let width = width.max(24);
-    let title = head
-        .map(|head| head.title.trim())
-        .filter(|title| !title.is_empty())
-        .or_else(|| head.map(|head| head.id.as_str()))
-        .unwrap_or("chat");
-    let model = head.map(|head| head.model.trim()).unwrap_or("");
-    let left = clip_to(title, (width / 2).saturating_sub(2));
-    let right = clip_to(model, width / 3);
-    // The rule has to reach the transcript's right edge: a fill guessed while
-    // the right-hand text was missing left the line short of it.
-    let left_width = left.chars().count();
-    let right_width = right.chars().count();
-    if right.is_empty() {
-        let fill = width.saturating_sub(left_width + 7).max(1);
-        format!("── {left} {} ──", "─".repeat(fill))
-    } else {
-        let fill = width.saturating_sub(left_width + right_width + 9).max(1);
-        format!("── {left} {} {right} ──", "─".repeat(fill))
-    }
-}
-
-/// Cuts a string to `max` columns, marking the cut.
-fn clip_to(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if count <= max || max == 0 {
-        return text.to_owned();
-    }
-    let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
-    short.push('…');
-    short
-}
-
-/// The single line under the composer that says what the surface is doing.
-/// The pulse of the marker while a turn runs, one frame per tick.
-const PULSE: [&str; 4] = ["❖", "✦", "✧", "✦"];
-
-/// The single line under the composer that says what the surface is doing.
-fn footer_for(run: &RunView) -> String {
-    if run.busy {
-        format!("{} working (esc to stop)", PULSE[0])
-    } else if run.queued > 0 {
-        format!("{} queued", run.queued)
-    } else {
-        // Legacy leaves the left side empty when nothing is happening: a word
-        // that only says "nothing" is noise, not status.
-        String::new()
-    }
-}
-
-/// The right-hand side of the status row, as legacy words it: the model, the
-/// effort it runs with, and where the context stands.
-fn meta_for(head: Option<&Head>) -> String {
-    let Some(head) = head else {
-        return String::new();
-    };
-    let mut parts: Vec<String> = Vec::new();
-    let model = head.model.trim();
-    if !model.is_empty() {
-        parts.push(model.to_owned());
-    }
-    if let Some(reasoning) = head.reasoning.as_deref().map(str::trim)
-        && !reasoning.is_empty()
-    {
-        parts.push(reasoning.to_owned());
-    }
-    if let Some(context) = context_of(head.context_tokens, head.context_window) {
-        parts.push(context);
-    }
-    parts.join(" · ")
-}
-
-/// `%47 (12.4k)`, or `Context 12.4k` when the host has no window to compare
-/// against - legacy's own wording.
-fn context_of(tokens: Option<i64>, window: Option<i64>) -> Option<String> {
-    let tokens = tokens?;
-    let amount = if tokens >= 1_000 {
-        format!("{:.1}k", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
-    };
-    Some(match window {
-        Some(window) if window > 0 => {
-            format!(
-                "%{} ({amount})",
-                (tokens as f64 / window as f64 * 100.0).round() as i64
-            )
-        }
-        _ => format!("Context {amount}"),
-    })
-}
-
-/// `2026-11-30T07:00:00.000Z` -> `2026-11-30 07:00`: no clock crate, and a
-/// chat list only needs enough to tell two rows apart.
-fn when_of(updated_at: &str) -> String {
-    match updated_at.split_once('T') {
-        Some((date, time)) => {
-            let minutes = time.get(..5).unwrap_or(time);
-            format!("{date} {minutes}")
-        }
-        None => updated_at.to_owned(),
-    }
-}
-
-/// The raw text an entry holds, used for markdown and for streamed appends.
-fn text_of_entry(entry: &Entry) -> String {
-    match entry {
-        Entry::User { text } | Entry::Assistant { text } => text.clone(),
-        Entry::Notice { text, .. } => text.clone(),
-        Entry::Reasoning { text, .. } => text.clone(),
-        Entry::Divider { text } => text.clone().unwrap_or_default(),
-        Entry::Compaction { .. } => String::new(),
-        Entry::Tool(tool) => tool
-            .title
-            .clone()
-            .or_else(|| tool.command.clone())
-            .unwrap_or_else(|| tool.name.clone()),
-    }
-}
-
-/// A transcript row, with the gutter legacy uses: the prompt in the accent for
-/// a turn the operator wrote, the bullet for a tool, the corner for its output.
-fn content_of(entry: &Entry, expanded: bool) -> Content {
-    match entry {
-        Entry::User { text } => vec![Span::raw("› ").fg(ACCENT), Span::raw(text.clone())].into(),
-        Entry::Assistant { text } => text.clone().into(),
-        Entry::Notice { text, tone } => match tone {
-            Some(Tone::Failure) => {
-                vec![Span::raw("✗ ").fg(Color::RED), Span::raw(text.clone())].into()
-            }
-            Some(Tone::Warn) => {
-                vec![Span::raw("! ").fg(Color::YELLOW), Span::raw(text.clone())].into()
-            }
-            _ => vec![Span::raw("· ").dim(), Span::raw(text.clone())].into(),
-        },
-        // Legacy draws a divider as a label inside a rule, centred.
-        Entry::Divider { text } => match text {
-            Some(text) => format!("── {text} ──").dim().into(),
-            None => "──".dim().into(),
-        },
-        // A thought is a header, not a wall of text: legacy folds the body and
-        // leaves "Thought for 1.2s", with the marker in the accent.
-        Entry::Reasoning { text, duration_ms } => {
-            let header = match duration_ms {
-                Some(ms) => format!("Thought for {}", duration(*ms)),
-                None => "Thinking…".to_owned(),
-            };
-            let mut spans = vec![Span::raw("❖ ").fg(ACCENT), Span::raw(header).dim()];
-            // Ctrl+O opens the chain of thought, the way legacy unfolds it.
-            if expanded && !text.trim().is_empty() {
-                for line in text.lines().take(40) {
-                    spans.push(Span::raw(format!("\n  {line}")).dim());
-                }
-            }
-            spans.into()
-        }
-        Entry::Compaction {
-            status,
-            before_tokens,
-            after_tokens,
-            ..
-        } => format!(
-            "── compaction {} · {} → {} ──",
-            match status {
-                session::Compaction::Running => "running",
-                session::Compaction::Done => "done",
-                session::Compaction::Failed => "failed",
-            },
-            before_tokens.map_or_else(|| "?".to_owned(), tokens),
-            after_tokens.map_or_else(|| "?".to_owned(), tokens),
-        )
-        .dim()
-        .into(),
-        Entry::Tool(tool) => tool_content(tool, expanded),
-    }
-}
-
-/// A tool call and what it printed, on the legacy gutter.
-fn tool_content(tool: &Tool, expanded: bool) -> Content {
-    let running = tool.state == ToolState::Running;
-    let command = match (&tool.title, &tool.command) {
-        (Some(title), _) => title.clone(),
-        (None, Some(command)) => preview(command),
-        (None, None) => tool.name.clone(),
-    };
-    let mut spans = vec![
-        // The marker is the one place the accent moves: a call in flight.
-        Span::raw("● ").fg(if running {
-            ACCENT
-        } else {
-            Color::DEFAULT_FOREGROUND
-        }),
-        Span::raw(command),
-    ];
-    if let Some(ms) = tool.duration_ms {
-        spans.push(Span::raw(format!("  {}", duration(ms))).dim());
-    }
-    if running {
-        spans.push(Span::raw("  running").fg(ACCENT));
-    } else if tool.state == ToolState::Preparing {
-        spans.push(Span::raw("  preparing").dim());
-    }
-    let result = tool.output.trim_end();
-    if !running && !result.is_empty() {
-        if expanded {
-            // Ctrl+O: the whole output, on the legacy gutter.
-            for (position, line) in result.lines().take(40).enumerate() {
-                let gutter = if position == 0 { "\n └  " } else { "\n    " };
-                spans.push(Span::raw(gutter).dim());
-                spans.push(Span::raw(line.to_owned()).dim());
-            }
-        } else {
-            // One preview line: the full output is a detail view, not a
-            // transcript row.
-            let first = result.lines().next().unwrap_or("");
-            let more = result.lines().count() > 1;
-            spans.push(Span::raw("\n └  ").dim());
-            spans.push(Span::raw(clip_to(first, 220)).dim());
-            if more {
-                spans.push(Span::raw(" …").dim());
-            }
-        }
-    }
-    spans.into()
-}
-
-/// `1.2s` under a minute, `2m 3s` over it, as legacy formats a thought.
-fn duration(ms: i64) -> String {
-    let seconds = (ms.max(0) as f64) / 1000.0;
-    if seconds < 60.0 {
-        format!("{seconds:.1}s")
-    } else {
-        let minutes = (seconds / 60.0).floor() as i64;
-        format!("{minutes}m {:.0}s", seconds - (minutes as f64) * 60.0)
-    }
-}
-
-fn preview(command: &str) -> String {
-    let first = command.lines().next().unwrap_or("");
-    clipped(first, 1).into_iter().next().unwrap_or_default()
-}
-
-/// The first `limit` lines, with a marker when something was left out. A tool
-/// that printed ten thousand lines must not push the conversation off screen.
-fn clipped(text: &str, limit: usize) -> Vec<String> {
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    if lines.len() > limit {
-        lines.truncate(limit);
-        lines.push("…".to_owned());
-    }
-    lines
-}
-
-fn tokens(count: i64) -> String {
-    if count >= 1000 {
-        format!("{:.1}k", count as f64 / 1000.0)
-    } else {
-        count.to_string()
-    }
-}
-
-/// Whether a row is background noise: a notice, a thought, a marker.
-fn is_dim(entry: &Entry) -> bool {
-    match entry {
-        Entry::User { .. } | Entry::Assistant { .. } => false,
-        Entry::Notice { tone, .. } => *tone != Some(Tone::Failure),
-        Entry::Divider { .. } | Entry::Reasoning { .. } | Entry::Compaction { .. } => true,
-        Entry::Tool(tool) => tool.state != ToolState::Running,
-    }
-}
 /// word back leaves the operator wondering whether it took.
 fn copy_selection(board: &mut Board, app: &App, quiet_when_empty: bool) {
     let Some(text) = app.selected_text() else {
@@ -2227,7 +1800,7 @@ mod tests {
     use super::*;
     use opentui::testing::TestApp;
     use session::Found;
-    use session::{Approval, Question, Stream};
+    use session::{Approval, Question, Stream, Tool, ToolState};
 
     fn screen(app: &TestApp) -> String {
         app.text()

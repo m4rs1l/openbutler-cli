@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use openbutler_client::remote::{self, REGISTERED_SIGNED_OUT};
-use openbutler_client::{Client, ClientError};
+use openbutler_client::{Client, ClientError, format_address};
 use openbutler_protocol::SESSION_REFUSED;
 
 use crate::CliError;
@@ -65,7 +65,7 @@ async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client
     let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
     let (device, mut client) = match &target {
         Some(target) => {
-            let address = format!("{}:{}", target.host, target.port);
+            let address = format_address(&target.host, target.port);
             (
                 target.device.clone(),
                 Client::dial_remote(&address, data_dir).await?,

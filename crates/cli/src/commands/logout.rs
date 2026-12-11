@@ -35,7 +35,7 @@ pub async fn run(data_dir: &Path, forget: bool) -> Result<String, CliError> {
     // was issued on, the same exchange either way.
     let mut client = match target.as_ref() {
         Some(target) => {
-            let address = format!("{}:{}", target.host, target.port);
+            let address = crate::client::format_address(&target.host, target.port);
             match Client::dial_remote(&address, data_dir).await {
                 Ok(client) => client,
                 Err(error) => return unreachable_note(data_dir, forget, &CliError::Client(error)),

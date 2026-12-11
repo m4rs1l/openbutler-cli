@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::CliError;
-use crate::commands::setup::{self, Term};
+use crate::commands::terminal::{StdTerm, Term, ask_keys, confirm};
 use crate::ui;
 
 /// The non-interactive refusal (the source's sentence).
@@ -61,7 +61,7 @@ pub async fn run(data_dir: &Path, request: KeysRequest) -> Result<String, CliErr
             return Err(CliError::Answer(guard(action)));
         }
     }
-    run_with(&mut setup::StdTerm, data_dir, request).await
+    run_with(&mut StdTerm, data_dir, request).await
 }
 
 /// The testable half: a scripted terminal drives the prompts.
@@ -73,7 +73,7 @@ pub async fn run_with(
     match request {
         KeysRequest::List => list(data_dir).await,
         KeysRequest::Add { provider } => {
-            let Some(keys) = setup::ask_keys(term, &provider) else {
+            let Some(keys) = ask_keys(term, &provider) else {
                 return Ok(ui::info("Nothing added."));
             };
             let mut client = crate::client::Client::connect(data_dir).await?;
@@ -115,8 +115,8 @@ pub async fn run_with(
                 } else {
                     format!("{count} keys")
                 };
-                let confirmed = setup::confirm(term, &format!("Remove {plural} for {provider}?"))
-                    .unwrap_or(false);
+                let confirmed =
+                    confirm(term, &format!("Remove {plural} for {provider}?")).unwrap_or(false);
                 if !confirmed {
                     return Ok(ui::info("Cancelled. Nothing was written."));
                 }
