@@ -3,6 +3,7 @@
 //! lives in [`ask`].
 
 pub mod about;
+pub mod agent_computer;
 pub mod approve;
 pub mod audit;
 pub mod backup;

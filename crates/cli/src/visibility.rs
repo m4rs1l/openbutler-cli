@@ -39,7 +39,7 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // The operational log, the ledgers and the audit chain.
         "log" | "audit" | "events" | "actions" => Some("logs.read"),
         // Host configuration and integrations (settings.setup lives here too).
-        "setup" | "permissions" | "mcp" => Some("settings.manage"),
+        "setup" | "permissions" | "mcp" | "agent-computer" => Some("settings.manage"),
         // Reads and sessions: member-visible by their own keys.
         "info" | "about" | "config" | "usage" => Some("status.read"),
         "run" | "approve" => Some("sessions.write"),

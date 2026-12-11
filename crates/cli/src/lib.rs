@@ -371,6 +371,12 @@ pub enum Command {
         #[arg(long, value_name = "PROVIDER/MODEL")]
         review_model: Option<String>,
     },
+    /// The agent computer (per-account docker containers): enable,
+    /// disable or remove the feature (bare: the status screen).
+    AgentComputer {
+        /// enable | disable | remove (bare: show the status screen).
+        op: Option<String>,
+    },
     /// Register a host with this client; add a username to sign in at once.
     Connect {
         /// The host and port, e.g. 100.64.0.5:8317 (the pinned default door).
@@ -770,6 +776,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             )
             .await
         }
+        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op).await,
         Command::Connect {
             target,
             username,

@@ -256,10 +256,17 @@ pub async fn run_foreground_with(
 ) -> Result<i32, CliError> {
     use std::process::Stdio;
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
+    ensure_supervise(&data_dir, exe).await?;
     let mut command = std::process::Command::new(exe);
     command.arg("run");
     // The child must resolve the same data directory this CLI resolved.
-    command.env("OPENBUTLER_DATA_DIR", &data_dir);
+    // On the standard layout the env stays unset: the host resolves
+    // the same default itself, and its boot-time provisioning (the
+    // sign-in entry) fires — forcing the env would read as a custom
+    // operator layout and suppress it.
+    if !standard_layout() {
+        command.env("OPENBUTLER_DATA_DIR", &data_dir);
+    }
     if let Some(spec) = listen {
         command.arg("--listen").arg(spec);
     }
@@ -337,6 +344,11 @@ async fn start_status(
     listen: Option<String>,
     no_listen: bool,
 ) -> Result<Started, CliError> {
+    // The control plane belongs to start on the standard layout: it
+    // is the always-on parent the host lifecycle (and the agent
+    // computer) hangs off, so a start that leaves it down is a start
+    // that silently loses the sandbox lifecycle.
+    ensure_supervise(data_dir, exe).await?;
     // One connection carries the whole start: the probe and the write.
     // The source could probe and write without a host (its files were the
     // CLI's); here both are the daemon's, so a single socket does the run.
@@ -476,6 +488,87 @@ async fn persist_listen_on(
 /// death is diagnosed with the log's own words, a silent child past the
 /// deadline is killed so a retry never races a half-started process for
 /// the endpoint.
+/// Whether this CLI invocation uses the standard data directory (no
+/// `OPENBUTLER_DATA_DIR` override): the layout where the host owns
+/// its sign-in provisioning and the control plane belongs to start.
+fn standard_layout() -> bool {
+    std::env::var_os("OPENBUTLER_DATA_DIR").is_none_or(|value| value.is_empty())
+}
+
+/// The control plane is part of start on the standard layout: probe
+/// it, spawn the sibling `supervise` when it is not answering, and
+/// wait until it answers. A custom data dir is the operator's own
+/// layout — their registration, their plane, never ours to spawn.
+async fn ensure_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
+    if !standard_layout() {
+        return Ok(());
+    }
+    if crate::client::Client::connect_local_plane(data_dir)
+        .await
+        .is_ok()
+    {
+        return Ok(());
+    }
+    spawn_supervise(data_dir, exe)?;
+    for _ in 0..20 {
+        if crate::client::Client::connect_local_plane(data_dir)
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Err(CliError::Start(
+        "Could not start the control plane; the agent computer lifecycle needs it. \
+         Start it on this machine with `openbutlerd supervise`, then try again."
+            .to_owned(),
+    ))
+}
+
+fn spawn_supervise(data_dir: &Path, exe: &Path) -> Result<(), CliError> {
+    use std::process::Stdio;
+    let log_path = data_dir.join("supervise.log");
+    let open_log = || {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+    };
+    let log = open_log().map_err(|error| {
+        CliError::Start(format!(
+            "Could not open the control plane log {}: {error}",
+            log_path.display()
+        ))
+    })?;
+    let stderr_handle = log.try_clone().map_err(|error| {
+        CliError::Start(format!(
+            "Could not open the control plane log {}: {error}",
+            log_path.display()
+        ))
+    })?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .arg("supervise")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr_handle));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| CliError::Start(format!("Could not start the control plane: {error}")))
+}
+
 async fn spawn_and_wait(
     data_dir: &Path,
     exe: &Path,
@@ -581,10 +674,15 @@ fn background_command(
 ) -> std::process::Command {
     let data_dir = crate::data_dir::canonical_absolute(data_dir);
     let mut command = std::process::Command::new(exe);
-    command
-        .arg("run")
-        .env("OPENBUTLER_DATA_DIR", &data_dir)
-        .current_dir(&data_dir);
+    command.arg("run");
+    // Standard layout: no env (see run_foreground_with) — the host
+    // resolves the same default and its boot provisioning fires.
+    // A custom data dir is the operator's own layout and travels
+    // explicitly, as before.
+    if !standard_layout() {
+        command.env("OPENBUTLER_DATA_DIR", &data_dir);
+    }
+    command.current_dir(&data_dir);
     // The cold-start preference goes straight to the child: the host's
     // write-only state is the daemon's, so the flag cannot be persisted
     // before the host exists.

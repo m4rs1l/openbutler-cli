@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `openbutler daemon start` (and foreground `run`) on the standard
+  layout now ensures the control plane is answering before the host:
+  when it is not, the sibling `openbutlerd supervise` is spawned
+  detached and awaited, and a plane that cannot start refuses the
+  start loudly instead of leaving the sandbox lifecycle unreachable.
+  The standard layout also stops forcing `OPENBUTLER_DATA_DIR` onto
+  the child (the host resolves the same default itself, so its
+  boot-time sign-in provisioning fires); a custom data dir still
+  travels explicitly, as before. The feature itself is driven by
+  `openbutler agent-computer enable | disable | remove` (bare shows
+  the status screen with the agent computer row).
+
 ## [0.0.21] - 2026-12-10
 
 ### Changed
