@@ -128,6 +128,13 @@ const NOTICE_LIFE: Duration = Duration::from_secs(6);
 /// count line and the footer still fit.
 const SEARCH_ROWS: usize = 8;
 
+/// What the hairline was last painted for: the width it filled and
+/// the head identity (id, title, model) it was drawn from.
+struct HairlineKey {
+    width: usize,
+    identity: Option<(String, String, String)>,
+}
+
 /// The screen, and what it knows about the session.
 pub struct Board {
     messages: View,
@@ -150,6 +157,9 @@ pub struct Board {
     save_theme: Option<ThemeSaver>,
     /// The rule that replaces the greeting once the chat has entries.
     hairline: Text,
+    /// The hairline's last painted key (width + head identity), so the
+    /// tick does not rebuild and re-set the identical string.
+    hairline_cache: RefCell<Option<HairlineKey>>,
     /// The full-width box the hairline is measured against.
     hairline_box: View,
     footer_left: Text,
@@ -418,6 +428,7 @@ impl Board {
             theme_name: RefCell::new("dark".to_owned()),
             save_theme: None,
             hairline,
+            hairline_cache: RefCell::new(None),
             hairline_box,
             footer_left,
             footer_right,
@@ -610,8 +621,30 @@ impl Board {
     pub fn fit(&self, app: &App) {
         let width = self.hairline_box.rect().width as usize;
         if width > 0 {
-            self.hairline
-                .set_text(hairline_for(self.head.as_ref(), width));
+            let identity = self
+                .head
+                .as_ref()
+                .map(|head| (head.id.as_str(), head.title.as_str(), head.model.as_str()));
+            let unchanged = matches!(
+                &*self.hairline_cache.borrow(),
+                Some(key)
+                    if key.width == width
+                        && key.identity
+                            .as_ref()
+                            .map(|(id, title, model)| (id.as_str(), title.as_str(), model.as_str()))
+                            == identity
+            );
+            if !unchanged {
+                self.hairline
+                    .set_text(hairline_for(self.head.as_ref(), width));
+                *self.hairline_cache.borrow_mut() = Some(HairlineKey {
+                    width,
+                    identity: self
+                        .head
+                        .as_ref()
+                        .map(|head| (head.id.clone(), head.title.clone(), head.model.clone())),
+                });
+            }
         }
         let _ = app;
         // A short conversation sits on the composer; a long one fills the
