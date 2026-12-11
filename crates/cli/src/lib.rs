@@ -11,6 +11,7 @@ pub use openbutler_client::remote;
 pub mod catalog;
 pub mod commands;
 pub mod data_dir;
+pub mod machine_id;
 pub mod settings;
 pub mod ui;
 pub mod uninstall;
