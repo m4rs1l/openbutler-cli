@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.24] - 2026-12-11
+
 ### Added
 
 - `openbutler backup` gains subcommands: `list` shows the host's

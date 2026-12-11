@@ -445,7 +445,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openbutler-cli"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "chrono",
  "clap",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "openbutler-client"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "futures-util",
  "openbutler-protocol",
@@ -478,8 +478,8 @@ dependencies = [
 
 [[package]]
 name = "openbutler-protocol"
-version = "0.0.8"
-source = "git+https://github.com/m4rs1l/openbutler-protocol?rev=97711266fd0616a6c9ba008d8735e2890b0c6649#97711266fd0616a6c9ba008d8735e2890b0c6649"
+version = "0.0.9"
+source = "git+https://github.com/m4rs1l/openbutler-protocol?rev=ae78161f0ead0b9b8ebd801dcd5c1485067d46e0#ae78161f0ead0b9b8ebd801dcd5c1485067d46e0"
 dependencies = [
  "schemars",
  "serde",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "openbutler-tui"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "openbutler-protocol",
  "opentui",
