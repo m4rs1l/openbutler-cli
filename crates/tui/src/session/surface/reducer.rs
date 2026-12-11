@@ -14,6 +14,13 @@ use super::types::{Approval, Change, Head, Indexed, Question, Reject, RunView, S
 pub struct Surface {
     /// Absolute index of the oldest entry this client holds.
     window_start: i64,
+    /// Exclusive end of the window this client holds: the snapshot's
+    /// received entries (or a replace-all list) run up to here. Indices
+    /// from here to `append_base` were never received.
+    window_end: i64,
+    /// Absolute index the first append after a snapshot takes. Appended
+    /// entries run from here to `next_index`.
+    append_base: i64,
     /// Absolute index the next append takes.
     next_index: i64,
     /// What the bar already says, so a patch that changes nothing about it
@@ -54,12 +61,14 @@ impl Surface {
                     })
                     .collect();
                 self.window_start = start;
+                self.window_end = start + entries.len() as i64;
                 // A windowed snapshot carries the tail; `totalEntries` is the
                 // full length, and that - not the window's end - is where the
                 // host continues.
                 self.next_index = snapshot
                     .total_entries
                     .unwrap_or(start + entries.len() as i64);
+                self.append_base = self.next_index;
 
                 let head = head_of(&snapshot.session.meta);
                 self.head = Some(head.clone());
@@ -91,7 +100,9 @@ impl Surface {
                                 })
                                 .collect();
                             self.window_start = 0;
+                            self.window_end = list.len() as i64;
                             self.next_index = list.len() as i64;
+                            self.append_base = self.next_index;
                             changes.push(Change::Reset(list));
                         }
                         SessionEntriesPatch::Delta {
@@ -122,7 +133,16 @@ impl Surface {
                                 if delta.index < self.window_start {
                                     continue;
                                 }
-                                if delta.index >= self.next_index {
+                                // Received means held: inside the snapshot
+                                // window, or appended since it. An index in
+                                // the gap between the window's end and the
+                                // first append was never received, even
+                                // though it is below `next_index`.
+                                let received = (delta.index >= self.window_start
+                                    && delta.index < self.window_end)
+                                    || (delta.index >= self.append_base
+                                        && delta.index < self.next_index);
+                                if !received {
                                     return Err(Reject::Index {
                                         index: delta.index,
                                         next: self.next_index,

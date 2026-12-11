@@ -247,6 +247,61 @@ fn a_delta_below_the_window_is_skipped_not_refused() {
     );
 }
 
+fn a_delta_in_the_window_gap_is_refused_not_dropped() {
+    let mut surface = Surface::default();
+    collect(
+        &mut surface,
+        &snapshot(
+            r#"{"kind":"assistant","text":"a"},{"kind":"assistant","text":"b"}"#,
+            r#","entriesFrom":100,"totalEntries":200"#,
+        ),
+    );
+    // Index 101 was received (the window holds 100 and 101).
+    let changes = collect(
+        &mut surface,
+        &patch(&delta("", "", r#"{"index":101,"delta":"more"}"#), RUN),
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::AppendText { index: 101, .. })),
+        "{changes:#?}"
+    );
+    // Index 150 sits in the gap: never received, yet below the next
+    // append index (200) the old guard accepted it.
+    let refused = surface
+        .apply(&patch(
+            &delta("", "", r#"{"index":150,"delta":"lost"}"#),
+            RUN,
+        ))
+        .expect_err("a delta in the unreceived gap is refused");
+    assert_eq!(
+        refused,
+        Reject::Index {
+            index: 150,
+            next: 200
+        }
+    );
+    // An append lands at 200, and a delta for it is received again.
+    let changes = collect(
+        &mut surface,
+        &patch(
+            &delta(
+                r#"{"kind":"user","text":"new"}"#,
+                "",
+                r#"{"index":200,"delta":"fresh"}"#,
+            ),
+            RUN,
+        ),
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::AppendText { index: 200, .. })),
+        "{changes:#?}"
+    );
+}
+
 /// A delta above the newest index names an entry that does not exist.
 /// Appending it anywhere would put a sentence in a line of its own.
 #[test]
