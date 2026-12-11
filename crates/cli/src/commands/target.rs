@@ -105,6 +105,7 @@ mod tests {
             "logs.query",
             "notifications.list",
             "admin.backup",
+            "settings.set-backup-schedule",
         ] {
             let entry = openbutler_protocol::find(action)
                 .unwrap_or_else(|| panic!("{action} must be declared"));
