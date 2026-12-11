@@ -9,10 +9,8 @@
 
 mod lifecycle;
 mod spawn;
-mod wire;
 
 pub use lifecycle::{enable, restart, restart_with, status, stop, uninstall, update};
 pub use spawn::{run_foreground, run_foreground_with, start, start_with};
 
 pub(crate) use spawn::resolve_daemon_exe;
-pub(crate) use wire::{call_fields, require_declared};

@@ -5,9 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::lifecycle::{render_started, status_report};
-use super::wire::{call_on, decode_status};
 use crate::CliError;
 use crate::client::ClientError;
+use crate::commands::rpc::{call_on, decode_status};
 use crate::commands::{call_request, status_request};
 
 /// Poll interval while waiting for the host to leave the endpoint (the

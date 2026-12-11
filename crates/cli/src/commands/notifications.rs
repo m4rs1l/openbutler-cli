@@ -11,6 +11,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The parsed `openbutler notifications` arguments, handed over as one value.
 pub struct Args {
@@ -58,12 +59,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             if all {
                 fields.push(("all", json!(true)));
             }
-            let result = crate::commands::daemon::call_fields(
-                &mut client,
-                "notifications.mark-read",
-                fields,
-            )
-            .await?;
+            let result = call_fields(&mut client, "notifications.mark-read", fields).await?;
             serde_json::to_string_pretty(&result).map_err(|error| {
                 CliError::Answer(format!(
                     "The mark-read answer could not be encoded: {error}"
@@ -78,9 +74,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             if let Some(kind) = &args.kind {
                 fields.push(("kind", json!(kind)));
             }
-            let result =
-                crate::commands::daemon::call_fields(&mut client, "notifications.list", fields)
-                    .await?;
+            let result = call_fields(&mut client, "notifications.list", fields).await?;
             if args.json {
                 return serde_json::to_string_pretty(&result).map_err(|error| {
                     CliError::Answer(format!("The inbox answer could not be encoded: {error}"))

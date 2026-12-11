@@ -13,6 +13,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::commands::connect::{SecretPrompt, TerminalPrompt};
+use crate::commands::rpc::call_fields;
 use crate::{CliError, commands};
 
 /// Refusal when there is no terminal to prompt on and no password was piped.
@@ -79,7 +80,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             // belongs to the backend (the protocol's exposure), so the
             // connection dials the registered host and never starts one.
             let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
-            let result = commands::daemon::call_fields(&mut client, "user.list", vec![]).await?;
+            let result = call_fields(&mut client, "user.list", vec![]).await?;
             if json {
                 to_pretty(
                     &result,
@@ -104,7 +105,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             }
             let current = prompt.ask("Current password: ")?;
             let next = collect_password(&mut prompt, "the new password")?;
-            let result = commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "user.passwd",
                 vec![("current", json!(current)), ("next", json!(next))],
@@ -114,7 +115,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
         }
         Action::Remove { username } => {
             let mut client = crate::commands::target::connect_for(data_dir, "user.remove").await?;
-            let result = commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "user.remove",
                 vec![("username", json!(username))],
@@ -124,7 +125,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
         }
         Action::Disable { username } => {
             let mut client = crate::commands::target::connect_for(data_dir, "user.disable").await?;
-            let result = commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "user.disable",
                 vec![("username", json!(username))],
@@ -134,7 +135,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
         }
         Action::Enable { username } => {
             let mut client = crate::commands::target::connect_for(data_dir, "user.enable").await?;
-            let result = commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "user.enable",
                 vec![("username", json!(username))],
@@ -180,7 +181,7 @@ async fn send_add(
     password: &str,
     role: &str,
 ) -> Result<String, CliError> {
-    let result = commands::daemon::call_fields(
+    let result = call_fields(
         client,
         "user.add",
         vec![

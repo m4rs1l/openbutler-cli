@@ -22,6 +22,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The parsed `openbutler log` arguments, handed over as one value.
 pub struct Args {
@@ -61,16 +62,14 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
         if let Some(category) = &args.category {
             fields.push(("category", json!(category)));
         }
-        let result =
-            crate::commands::daemon::call_fields(&mut client, "logs.set-level", fields).await?;
+        let result = call_fields(&mut client, "logs.set-level", fields).await?;
         return serde_json::to_string_pretty(&result).map_err(|error| {
             CliError::Answer(format!("The level report could not be encoded: {error}"))
         });
     }
 
     let query = query_fields(&args);
-    let result =
-        crate::commands::daemon::call_fields(&mut client, "logs.query", query.clone()).await?;
+    let result = call_fields(&mut client, "logs.query", query.clone()).await?;
     let mut seen = HashSet::new();
     let mut out = render(&result, &mut seen)?;
     if !args.follow {
@@ -88,8 +87,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
     out.clear();
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let result =
-            crate::commands::daemon::call_fields(&mut client, "logs.query", query.clone()).await?;
+        let result = call_fields(&mut client, "logs.query", query.clone()).await?;
         let chunk = render(&result, &mut seen)?;
         if !chunk.is_empty() {
             print!("{chunk}");

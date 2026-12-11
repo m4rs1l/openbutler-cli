@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::CliError;
 use crate::SessionsCommand;
+use crate::commands::rpc::call_fields;
 
 /// Runs the bare list or the prune subcommand.
 pub async fn run(data_dir: &Path, command: Option<SessionsCommand>) -> Result<String, CliError> {
@@ -63,8 +64,7 @@ async fn search(
         fields.push(("includeOutputs", json!(true)));
     }
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result =
-        crate::commands::daemon::call_fields(&mut client, "session.search", fields).await?;
+    let result = call_fields(&mut client, "session.search", fields).await?;
     let answer: SessionSearchAnswer =
         serde_json::from_value(result).map_err(|source| CliError::Decode {
             action: "session.search",
@@ -88,7 +88,7 @@ struct PruneAnswer {
 /// Asks the host to prune and prints exactly what it answers.
 async fn prune(data_dir: &Path, older_than: &str, yes: bool) -> Result<String, CliError> {
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result = crate::commands::daemon::call_fields(
+    let result = call_fields(
         &mut client,
         "sessions.prune",
         vec![("olderThan", json!(older_than)), ("apply", json!(yes))],
