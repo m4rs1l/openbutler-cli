@@ -247,6 +247,11 @@ fn a_delta_below_the_window_is_skipped_not_refused() {
     );
 }
 
+/// A delta for an index inside the snapshot window's gap (past the
+/// entries actually received, before the next append's index) names
+/// an entry this client never held. It is refused like any other
+/// unreceived delta, not emitted into a row that does not exist.
+#[test]
 fn a_delta_in_the_window_gap_is_refused_not_dropped() {
     let mut surface = Surface::default();
     collect(
