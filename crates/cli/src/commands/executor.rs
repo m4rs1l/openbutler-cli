@@ -92,6 +92,25 @@ pub(crate) fn resolve_executor_exe() -> Result<std::path::PathBuf, CliError> {
     )
 }
 
+/// The argument vector for one invocation of the executor binary:
+/// the legacy daemon binary takes the `executor` mode argument,
+/// the standalone binary takes the flag alone. One place so the
+/// relay and the spawn can never disagree about the shape.
+fn invocation_args(exe: &Path, flag: Option<&str>) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    if exe
+        .file_stem()
+        .map(|stem| stem == "openbutlerd")
+        .unwrap_or(false)
+    {
+        args.push(std::ffi::OsString::from("executor"));
+    }
+    if let Some(flag) = flag {
+        args.push(std::ffi::OsString::from(flag));
+    }
+    args
+}
+
 /// How long `start` waits for the spawned serve to report running.
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -243,9 +262,8 @@ async fn relay(
     let data_dir = data_dir.to_owned();
     let flag = flag.to_owned();
     let output = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(exe)
-            .arg("executor")
-            .arg(&flag)
+        std::process::Command::new(&exe)
+            .args(invocation_args(&exe, Some(&flag)))
             .env("OPENBUTLER_DATA_DIR", &data_dir)
             .current_dir(&data_dir)
             .output()
@@ -284,7 +302,7 @@ fn spawn_serve(exe: &Path, data_dir: &Path) -> Result<(), CliError> {
 
     let mut command = std::process::Command::new(exe);
     command
-        .arg("executor")
+        .args(invocation_args(exe, None))
         .env("OPENBUTLER_DATA_DIR", data_dir)
         .current_dir(data_dir)
         .stdin(Stdio::null())
@@ -402,5 +420,28 @@ mod tests {
             "{error}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invocation_args_match_the_binary_shape() {
+        use super::invocation_args;
+        use std::ffi::OsString;
+        let daemon_owned = exe_name("openbutlerd");
+        let daemon = Path::new(&daemon_owned);
+        assert_eq!(
+            invocation_args(daemon, Some("--status")),
+            vec![OsString::from("executor"), OsString::from("--status")]
+        );
+        assert_eq!(
+            invocation_args(daemon, None),
+            vec![OsString::from("executor")]
+        );
+        let standalone_owned = exe_name("openbutler-executor");
+        let standalone = Path::new(&standalone_owned);
+        assert_eq!(
+            invocation_args(standalone, Some("--status")),
+            vec![OsString::from("--status")]
+        );
+        assert!(invocation_args(standalone, None).is_empty());
     }
 }

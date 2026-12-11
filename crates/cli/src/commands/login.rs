@@ -59,11 +59,23 @@ pub async fn run_with_source(
 }
 
 /// Best-effort executor start after sign-in, as one reported sentence:
-/// a missing binary or a down door is stated, never fatal.
-async fn ensure_executor_started(data_dir: &Path) -> String {
-    match super::executor::start(data_dir).await {
+/// a missing binary or a down door is stated, never fatal. An
+/// already-running serve is a success sentence, not a failure.
+pub(crate) async fn ensure_executor_started(data_dir: &Path) -> String {
+    ensure_executor_started_with(data_dir, None).await
+}
+
+async fn ensure_executor_started_with(data_dir: &Path, exe: Option<&Path>) -> String {
+    match super::executor::start_with(data_dir, exe).await {
         Ok(sentence) => sentence,
-        Err(error) => format!("Executor not started: {error}"),
+        Err(error) => {
+            let text = error.to_string();
+            if text.contains("Background executor running") {
+                text
+            } else {
+                format!("Executor not started: {text}")
+            }
+        }
     }
 }
 

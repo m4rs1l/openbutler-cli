@@ -31,7 +31,13 @@ pub fn machine_id(data_dir: &Path) -> String {
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let _ = std::fs::create_dir_all(data_dir);
-    let _ = std::fs::write(&path, serde_json::json!({ "id": id }).to_string());
+    // Atomic temp-plus-rename: a concurrent first use (CLI and
+    // executor racing to create the identity) can never observe a
+    // torn file and regenerate a divergent id.
+    let staging = data_dir.join("machine.json.tmp");
+    if std::fs::write(&staging, serde_json::json!({ "id": id }).to_string()).is_ok() {
+        let _ = std::fs::rename(&staging, &path);
+    }
     id
 }
 
