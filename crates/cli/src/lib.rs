@@ -816,7 +816,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                 username,
                 forget,
                 password_stdin,
-                &mut commands::connect::TerminalPrompt,
+                &mut commands::prompt::TerminalPrompt,
             )
             .await
         }

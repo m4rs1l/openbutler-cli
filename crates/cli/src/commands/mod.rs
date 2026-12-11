@@ -22,6 +22,7 @@ pub mod mcp;
 pub mod models;
 pub mod notifications;
 pub mod permissions;
+pub mod prompt;
 pub mod rpc;
 pub mod run;
 pub mod signin;

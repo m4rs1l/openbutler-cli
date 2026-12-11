@@ -16,7 +16,8 @@ use openbutler_protocol::auth::LoginSuccess;
 
 use crate::CliError;
 use crate::client::Client;
-use crate::commands::connect::{SecretPrompt, TTY_REFUSAL, TerminalPrompt, stamp};
+use crate::commands::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt, read_password_line, stamp};
 use crate::remote::{self, StoredSession};
 
 /// Runs `login`: dial the host (registered remote or the local pipe),
@@ -85,7 +86,7 @@ pub async fn run_with_source(
         return Err(CliError::Answer(TTY_REFUSAL.to_owned()));
     }
     let password = if password_stdin {
-        crate::commands::user::read_password_line(source)?
+        read_password_line(source)?
     } else {
         prompt.ask("Password: ")?
     };
