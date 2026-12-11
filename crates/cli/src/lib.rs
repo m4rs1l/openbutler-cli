@@ -74,6 +74,31 @@ pub fn identity() -> String {
         .to_owned()
 }
 
+/// `openbutler backup` subcommands. Bare `backup` creates a snapshot.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum BackupCommand {
+    /// List the host's snapshots, newest first.
+    List,
+    /// Delete one snapshot by id.
+    Delete {
+        /// The snapshot id `list` printed.
+        id: String,
+    },
+    /// Restore one snapshot (the host restarts on the restored state).
+    Restore {
+        /// The snapshot id `list` printed.
+        id: String,
+    },
+    /// The automatic snapshot schedule.
+    Schedule {
+        /// enable | disable | status
+        action: String,
+        /// Snapshot interval in seconds (enable only; the daemon default when omitted).
+        #[arg(long, value_name = "SECONDS")]
+        every: Option<u64>,
+    },
+}
+
 /// `openbutler events` subcommands (cli-main.ts L1585-1610).
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum EventsCommand {
@@ -339,7 +364,9 @@ pub enum Command {
 
     /// Snapshot the host data directory into a timestamped backup.
     Backup {
-        /// Print raw JSON instead of the table.
+        #[command(subcommand)]
+        command: Option<BackupCommand>,
+        /// Print raw JSON instead of the table (create only).
         #[arg(long)]
         json: bool,
     },
@@ -746,7 +773,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             None => commands::config::run(data_dir).await,
         },
         Command::About => commands::about::run(data_dir).await,
-        Command::Backup { json } => commands::backup::run(data_dir, json).await,
+        Command::Backup { command, json } => commands::backup::run(data_dir, json, command).await,
 
         Command::Skills => commands::skills::run(data_dir).await,
         Command::Keys { command } => {
@@ -1010,7 +1037,10 @@ fn run_surface() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod install_tests {
-    use super::{Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand, UserCommand};
+    use super::{
+        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand,
+        UserCommand,
+    };
     use clap::Parser;
 
     /// The workspace forbids expect, tests included: a failed parse panics
@@ -1159,12 +1189,51 @@ mod install_tests {
     #[test]
     fn backup_takes_only_the_json_flag() {
         match parse(&["openbutler", "backup"]).command {
-            Some(Command::Backup { json: false }) => {}
+            Some(Command::Backup {
+                command: None,
+                json: false,
+            }) => {}
             _ => panic!("expected a plain backup"),
         }
         match parse(&["openbutler", "backup", "--json"]).command {
-            Some(Command::Backup { json: true }) => {}
+            Some(Command::Backup {
+                command: None,
+                json: true,
+            }) => {}
             _ => panic!("expected --json"),
+        }
+        match parse(&["openbutler", "backup", "list"]).command {
+            Some(Command::Backup {
+                command: Some(BackupCommand::List),
+                ..
+            }) => {}
+            _ => panic!("expected backup list"),
+        }
+        match parse(&["openbutler", "backup", "delete", "20261211-053120-a3f9"]).command {
+            Some(Command::Backup {
+                command: Some(BackupCommand::Delete { id }),
+                ..
+            }) => assert_eq!(id, "20261211-053120-a3f9"),
+            _ => panic!("expected backup delete with id"),
+        }
+        match parse(&[
+            "openbutler",
+            "backup",
+            "schedule",
+            "enable",
+            "--every",
+            "3600",
+        ])
+        .command
+        {
+            Some(Command::Backup {
+                command: Some(BackupCommand::Schedule { action, every }),
+                ..
+            }) => {
+                assert_eq!(action, "enable");
+                assert_eq!(every, Some(3600));
+            }
+            _ => panic!("expected backup schedule enable --every 3600"),
         }
     }
 

@@ -3442,9 +3442,15 @@ async fn backup_prints_the_hosts_composed_lines() {
     let dir = unique_dir("backup");
     let _server = serve(&dir, backup_responder());
 
-    let text = execute(Command::Backup { json: false }, &dir)
-        .await
-        .unwrap();
+    let text = execute(
+        Command::Backup {
+            command: None,
+            json: false,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
     assert!(
         text.contains("Backup written to /ob/backups/20261130-183000"),
         "{text}"
@@ -3459,7 +3465,15 @@ async fn backup_json_carries_the_report() {
     let dir = unique_dir("backup-json");
     let _server = serve(&dir, backup_responder());
 
-    let raw = execute(Command::Backup { json: true }, &dir).await.unwrap();
+    let raw = execute(
+        Command::Backup {
+            command: None,
+            json: true,
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
     let report: Value = serde_json::from_str(&raw).expect("a JSON report");
     assert_eq!(report["path"], json!("/ob/backups/20261130-183000"));
     assert_eq!(report["bytes"], json!(4096));
@@ -3482,9 +3496,15 @@ async fn backup_targets_the_stored_backend() {
     };
     openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
 
-    let error = execute(Command::Backup { json: false }, &dir)
-        .await
-        .expect_err("nothing listens on 127.0.0.1:1");
+    let error = execute(
+        Command::Backup {
+            command: None,
+            json: false,
+        },
+        &dir,
+    )
+    .await
+    .expect_err("nothing listens on 127.0.0.1:1");
     let text = error.to_string();
     assert!(
         !text.contains("daemon executable"),
@@ -4109,7 +4129,7 @@ async fn device_list_prints_the_hosts_screen() {
                     request,
                     json!({ "lines": [
                     { "tone": "plain", "text": "\u{2500}\u{2500} This device's sessions \u{2500}\u{2500}" },
-                    { "tone": "info", "text": "dev-ABC12345 (ZXSMIND) - since 2026-12-06T00:00:00Z" }
+                    { "tone": "info", "text": "dev-ABC12345 (laptop) - since 2026-12-06T00:00:00Z" }
                 ] }),
                 )
             }
@@ -4128,7 +4148,7 @@ async fn device_list_prints_the_hosts_screen() {
     .unwrap();
     assert_eq!(
         text,
-        "\u{2500}\u{2500} This device's sessions \u{2500}\u{2500}\n\u{b7} dev-ABC12345 (ZXSMIND) - since 2026-12-06T00:00:00Z"
+        "\u{2500}\u{2500} This device's sessions \u{2500}\u{2500}\n\u{b7} dev-ABC12345 (laptop) - since 2026-12-06T00:00:00Z"
     );
     assert_eq!(seen.lock().unwrap().clone(), Some(with_identity(json!({}))));
     let _ = std::fs::remove_dir_all(&dir);
@@ -4189,7 +4209,7 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
                     success(
                         request,
                         json!({
-                            "line": "deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp",
+                            "line": "deneme (laptop) \u{2014} admin \u{2014} via tcp",
                             "user": "deneme",
                             "role": "admin",
                             "door": "tcp",
@@ -4206,7 +4226,7 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
     let text = execute(Command::Whoami { full: false }, &dir)
         .await
         .expect("whoami answers");
-    assert_eq!(text, "deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp");
+    assert_eq!(text, "deneme (laptop) \u{2014} admin \u{2014} via tcp");
     assert_eq!(seen.lock().unwrap().clone(), Some(with_identity(json!({}))));
     // Wait out the first connection: the mock closes its pipe with the
     // task, and the second listener must not race the first instance.
@@ -4221,7 +4241,7 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
         serde_json::to_vec(&openbutler_protocol::BackendTarget::new(
             "127.0.0.1".to_owned(),
             8317,
-            "ZXSMIND".to_owned(),
+            "laptop".to_owned(),
             "2026-12-06T00:00:00.000Z".to_owned(),
         ))
         .unwrap(),
@@ -4234,7 +4254,7 @@ async fn whoami_prints_the_hosts_line_and_full_adds_the_own_facts() {
         .await
         .expect("whoami --full answers");
     assert!(
-        text.starts_with("deneme (ZXSMIND) \u{2014} admin \u{2014} via tcp"),
+        text.starts_with("deneme (laptop) \u{2014} admin \u{2014} via tcp"),
         "{text}"
     );
     assert!(

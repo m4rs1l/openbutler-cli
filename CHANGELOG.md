@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `openbutler backup` gains subcommands: `list` shows the host's
+  snapshots, `delete <id>` removes one, `restore <id>` restarts the
+  host on the named snapshot (host-local verbs, like the other
+  machine acts), and `schedule enable|disable|status` drives the
+  automatic snapshot switch (`--every <seconds>` on enable). Bare
+  `backup` still creates one snapshot.
+
 ## [0.0.23] - 2026-12-11
 
 ### Changed
