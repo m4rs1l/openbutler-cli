@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::commands::connect::{SecretPrompt, TerminalPrompt};
 use crate::commands::rpc::call_fields;
-use crate::{CliError, commands};
+use crate::CliError;
 
 /// Refusal when there is no terminal to prompt on and no password was piped.
 pub const TTY_REFUSAL: &str = "user add needs an interactive terminal: the password is prompted twice, never passed as an argument. Pipe it with --password-stdin instead.";
