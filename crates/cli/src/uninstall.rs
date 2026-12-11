@@ -138,7 +138,7 @@ pub fn parse_environment_path(stdout: &str) -> Option<(String, String)> {
 /// wait gives its delayed exit time to land before the files go.
 pub(crate) async fn plane_uninstall(data_dir: &Path) -> Result<serde_json::Value, CliError> {
     let mut client = crate::client::Client::connect_local_plane(data_dir).await?;
-    let request = openbutler_protocol::DaemonRequest::new("uninstall", "daemon.disable");
+    let request = crate::commands::rpc::shaped("daemon.disable", Vec::new());
     let result = crate::commands::call_request(&mut client, request).await?;
     drop(client);
     // The plane exits 500 ms after its answer; sleep past that so no live

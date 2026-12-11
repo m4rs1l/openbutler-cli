@@ -2690,6 +2690,7 @@ async fn keys_add_collects_masked_keys_and_names_the_save() {
         openbutler_cli::commands::keys::KeysRequest::Add {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2725,6 +2726,7 @@ async fn keys_add_with_nothing_typed_says_nothing_added() {
         openbutler_cli::commands::keys::KeysRequest::Add {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2771,6 +2773,7 @@ async fn keys_remove_confirms_then_removes() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2814,6 +2817,7 @@ async fn keys_remove_declined_writes_nothing() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2844,6 +2848,7 @@ async fn keys_remove_unknown_provider_surfaces_the_daemon_sentence() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "nope".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .expect_err("a refusal is an error");

@@ -632,9 +632,9 @@ pub(crate) async fn execute_with(
     match command {
         Command::Info { json } => commands::info::run(data_dir, json).await,
         Command::Whoami { full } => commands::whoami::run(data_dir, full, ensure).await,
-        Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
-        Command::Events { command } => commands::ledger::events(data_dir, command).await,
-        Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
+        Command::Sessions { command } => commands::sessions::run(data_dir, command, ensure).await,
+        Command::Events { command } => commands::ledger::events(data_dir, command, ensure).await,
+        Command::Actions { command } => commands::ledger::actions(data_dir, command, ensure).await,
         Command::Daemon { command } => match command.unwrap_or(DaemonCommand::Status) {
             DaemonCommand::Status => commands::daemon::status(data_dir).await,
             DaemonCommand::Stop => commands::daemon::stop(data_dir).await,
@@ -682,7 +682,7 @@ pub(crate) async fn execute_with(
             provider,
             filter,
             limit,
-        } => commands::models::list(data_dir, provider, filter, limit).await,
+        } => commands::models::list(data_dir, provider, filter, limit, ensure).await,
         Command::Restart => commands::daemon::restart(data_dir).await,
         Command::Log {
             set_level,
@@ -802,7 +802,7 @@ pub(crate) async fn execute_with(
             session,
             model,
             json,
-        } => commands::usage::run(data_dir, days, session, model, json).await,
+        } => commands::usage::run(data_dir, days, session, model, json, ensure).await,
         // The wizard writes to the real terminal as it goes; through this
         // buffered path the guard fires first, so a non-terminal caller
         // gets the refusal sentence and no prompts.
@@ -820,7 +820,7 @@ pub(crate) async fn execute_with(
             commands::backup::run(data_dir, json, command, ensure).await
         }
 
-        Command::Skills => commands::skills::run(data_dir).await,
+        Command::Skills => commands::skills::run(data_dir, ensure).await,
         Command::Keys { command } => {
             let request = match command {
                 None | Some(KeysCommand::List) => commands::keys::KeysRequest::List,
@@ -831,7 +831,7 @@ pub(crate) async fn execute_with(
                     commands::keys::KeysRequest::Remove { provider }
                 }
             };
-            commands::keys::run(data_dir, request).await
+            commands::keys::run(data_dir, request, ensure).await
         }
         Command::Permissions {
             mode,
@@ -845,10 +845,11 @@ pub(crate) async fn execute_with(
                 review_timeout,
                 approval_timeout,
                 review_model,
+                ensure,
             )
             .await
         }
-        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op).await,
+        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op, ensure).await,
         Command::Connect {
             target,
             username,

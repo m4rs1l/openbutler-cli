@@ -11,6 +11,32 @@ use serde_json::Value;
 
 use crate::CliError;
 
+/// Builds one shaped request: a fresh correlation id plus the
+/// payload fields, flattened into the envelope. Sending it is
+/// `call_request`'s job (stamp + catalog gate).
+pub(crate) fn shaped(action: &str, fields: Vec<(&str, Value)>) -> DaemonRequest {
+    let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
+    for (key, value) in fields {
+        request.payload.insert(key.to_owned(), value);
+    }
+    request
+}
+
+/// [`shaped`] from a whole payload object: its fields become the
+/// request payload, exactly as the hand-built requests did.
+pub(crate) fn shaped_object(action: &str, payload: &Value) -> DaemonRequest {
+    let fields: Vec<(&str, Value)> = payload
+        .as_object()
+        .map(|fields| {
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    shaped(action, fields)
+}
+
 /// Sends one stateless action and returns the daemon's `result` payload.
 ///
 /// Connection, correlation and envelope validation happen in the client;
@@ -258,6 +284,75 @@ mod tests {
         assert!(
             violations.is_empty(),
             "build status through status_request(): {violations:?}"
+        );
+    }
+
+    /// Source scan: no command dials or sends around the session gate.
+    /// Every verb reaches the host through `session::connect_for` (or
+    /// `session::open` for the streaming run) and sends through this
+    /// module's `call_request`/`call_fields`/`ask*` helpers, so the
+    /// identity stamp and the catalog gate cannot be skipped. The
+    /// allowlisted files are the gate itself (`session.rs`), the
+    /// sign-in acts (`connect.rs`/`login.rs`/`logout.rs`, which dial
+    /// to register or authenticate), the daemon lifecycle's own local
+    /// probes, and the tui adapter (`backend.rs`), which owns its
+    /// streaming wire shaping.
+    #[test]
+    fn no_command_dials_around_the_session_gate() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest.join("src");
+        let rules: &[(&str, &[&str])] = &[
+            (
+                "Client::connect(",
+                &[
+                    "commands/session.rs",
+                    "commands/daemon/lifecycle.rs",
+                    "backend.rs",
+                ],
+            ),
+            (
+                "Client::connect_local(",
+                &[
+                    "commands/session.rs",
+                    "commands/login.rs",
+                    "commands/logout.rs",
+                    "commands/daemon/lifecycle.rs",
+                    "commands/daemon/spawn.rs",
+                ],
+            ),
+            (
+                "connect_local_plane",
+                &["commands/daemon/spawn.rs", "uninstall.rs"],
+            ),
+            ("connect_control_plane", &["commands/daemon/lifecycle.rs"]),
+            (
+                "dial_remote",
+                &[
+                    "commands/session.rs",
+                    "commands/connect.rs",
+                    "commands/login.rs",
+                    "commands/logout.rs",
+                ],
+            ),
+            (".call(", &[]),
+            ("call_with_events", &["commands/run.rs", "backend.rs"]),
+            ("DaemonRequest::new(", &["commands/logout.rs", "backend.rs"]),
+        ];
+        let mut violations = Vec::new();
+        for entry in walk(&src, &mut Vec::new()) {
+            if entry.ends_with("commands/rpc.rs") {
+                continue; // the gate itself, and this scan's home
+            }
+            let text = std::fs::read_to_string(&entry).expect("read source");
+            for (pattern, allowed) in rules {
+                if text.contains(pattern) && !allowed.iter().any(|suffix| entry.ends_with(suffix)) {
+                    violations.push(format!("{}: {pattern}", entry.display()));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "dial and send through session/rpc (see DESIGN R1): {violations:?}"
         );
     }
 

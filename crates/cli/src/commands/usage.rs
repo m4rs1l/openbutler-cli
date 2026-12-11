@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The daemon's answer. `label`/`summary`/`days` ride through untouched
 /// for `--json` (the source envelope); `lines` is what a plain run
@@ -34,6 +35,7 @@ pub async fn run(
     session: Option<String>,
     model: Option<String>,
     json: bool,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut fields: Vec<(&str, Value)> = vec![("days", Value::from(days))];
     if let Some(session) = &session {
@@ -42,7 +44,8 @@ pub async fn run(
     if let Some(model) = &model {
         fields.push(("model", Value::from(model.clone())));
     }
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "usage.report", ensure).await?;
     let result = call_fields(&mut client, "usage.report", fields).await?;
     let report: Report = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "usage report",

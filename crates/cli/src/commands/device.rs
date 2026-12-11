@@ -24,7 +24,7 @@ struct Answer {
 /// Lists this account's device sessions.
 pub async fn list(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String, CliError> {
     let mut client = crate::commands::session::connect_for(data_dir, "device.list", ensure).await?;
-    let request = openbutler_protocol::DaemonRequest::new("device-list", "device.list");
+    let request = crate::commands::rpc::shaped("device.list", Vec::new());
     let result = crate::commands::call_request(&mut client, request).await?;
     render(result, "device.list")
 }
@@ -37,10 +37,10 @@ pub async fn revoke(
 ) -> Result<String, CliError> {
     let mut client =
         crate::commands::session::connect_for(data_dir, "device.revoke", ensure).await?;
-    let mut request = openbutler_protocol::DaemonRequest::new("device-revoke", "device.revoke");
-    request
-        .payload
-        .insert("sessionId".to_owned(), Value::String(id.to_owned()));
+    let request = crate::commands::rpc::shaped(
+        "device.revoke",
+        vec![("sessionId", Value::String(id.to_owned()))],
+    );
     let result = crate::commands::call_request(&mut client, request).await?;
     render(result, "device.revoke")
 }

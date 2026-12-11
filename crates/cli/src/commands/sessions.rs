@@ -16,19 +16,37 @@ use serde_json::json;
 use crate::CliError;
 use crate::SessionsCommand;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// Runs the bare list or the prune subcommand.
-pub async fn run(data_dir: &Path, command: Option<SessionsCommand>) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    command: Option<SessionsCommand>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match command {
         None => list(data_dir).await,
-        Some(SessionsCommand::Prune { older_than, yes }) => prune(data_dir, &older_than, yes).await,
+        Some(SessionsCommand::Prune { older_than, yes }) => {
+            prune(data_dir, &older_than, yes, ensure).await
+        }
         Some(SessionsCommand::Search {
             query,
             limit,
             offset,
             include_outputs,
             json,
-        }) => search(data_dir, &query, limit, offset, include_outputs, json).await,
+        }) => {
+            search(
+                data_dir,
+                &query,
+                limit,
+                offset,
+                include_outputs,
+                json,
+                ensure,
+            )
+            .await
+        }
     }
 }
 
@@ -52,6 +70,7 @@ async fn search(
     offset: Option<i64>,
     include_outputs: bool,
     raw: bool,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut fields: Vec<(&str, serde_json::Value)> = vec![("query", json!(query))];
     if let Some(value) = limit {
@@ -63,7 +82,8 @@ async fn search(
     if include_outputs {
         fields.push(("includeOutputs", json!(true)));
     }
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "session.search", ensure).await?;
     let result = call_fields(&mut client, "session.search", fields).await?;
     let answer: SessionSearchAnswer =
         serde_json::from_value(result).map_err(|source| CliError::Decode {
@@ -86,8 +106,14 @@ struct PruneAnswer {
 }
 
 /// Asks the host to prune and prints exactly what it answers.
-async fn prune(data_dir: &Path, older_than: &str, yes: bool) -> Result<String, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+async fn prune(
+    data_dir: &Path,
+    older_than: &str,
+    yes: bool,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "sessions.prune", ensure).await?;
     let result = call_fields(
         &mut client,
         "sessions.prune",

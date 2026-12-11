@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use openbutler_protocol::{DaemonRequest, DaemonResponse, ScreenLine};
+use openbutler_protocol::ScreenLine;
 use serde_json::Value;
 
 use crate::BackupCommand;
@@ -109,11 +109,11 @@ async fn create(
     // dial (registered backend, or this machine's host).
     let mut client =
         crate::commands::session::connect_for(data_dir, "admin.backup", ensure).await?;
-    let request = DaemonRequest::new("admin-backup", "admin.backup");
-    let result = match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => result,
-        DaemonResponse::Failure { error, .. } => return Err(CliError::Answer(error)),
-    };
+    let result = crate::commands::rpc::call_request(
+        &mut client,
+        crate::commands::rpc::shaped("admin.backup", Vec::new()),
+    )
+    .await?;
     if json {
         return serde_json::to_string_pretty(&result).map_err(|error| {
             CliError::Answer(format!("The backup report could not be encoded: {error}"))

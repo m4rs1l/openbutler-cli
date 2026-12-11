@@ -47,7 +47,7 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
     // with its own catalog and composes the line).
     let about = super::call_request(
         &mut client,
-        openbutler_protocol::DaemonRequest::new("catalog-refresh", "about.report"),
+        crate::commands::rpc::shaped("about.report", Vec::new()),
     )
     .await;
     if let Ok(about) = about {

@@ -28,7 +28,7 @@ pub async fn run(
     ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut client = crate::commands::session::connect_for(data_dir, "whoami", ensure).await?;
-    let request = openbutler_protocol::DaemonRequest::new("whoami", "whoami");
+    let request = crate::commands::rpc::shaped("whoami", Vec::new());
     let result = crate::commands::call_request(&mut client, request).await?;
     let answer: Answer = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "whoami",
