@@ -13,17 +13,29 @@ use std::process::Stdio;
 use crate::CliError;
 
 fn executor_name() -> std::ffi::OsString {
-    let mut name = std::ffi::OsString::from("openbutler-executor");
     #[cfg(windows)]
-    name.push(".exe");
-    name
+    {
+        let mut name = std::ffi::OsString::from("openbutler-executor");
+        name.push(".exe");
+        name
+    }
+    #[cfg(not(windows))]
+    {
+        std::ffi::OsString::from("openbutler-executor")
+    }
 }
 
 fn daemon_name() -> std::ffi::OsString {
-    let mut name = std::ffi::OsString::from("openbutlerd");
     #[cfg(windows)]
-    name.push(".exe");
-    name
+    {
+        let mut name = std::ffi::OsString::from("openbutlerd");
+        name.push(".exe");
+        name
+    }
+    #[cfg(not(windows))]
+    {
+        std::ffi::OsString::from("openbutlerd")
+    }
 }
 
 /// The global bin directory every client installer shares: the
