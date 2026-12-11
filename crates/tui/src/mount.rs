@@ -9,7 +9,8 @@ use opentui::prelude::*;
 
 use crate::input::{Key, esc_press, key_command, read_key, submit_command};
 use crate::session::{Command, Next, Session};
-use crate::{Board, TICK, ThemeSaver, copy_selection, footer_for, palette};
+use crate::theme::palette;
+use crate::{Board, TICK, ThemeSaver, copy_selection, footer_for};
 
 /// Opens the surface on the terminal and runs it until the operator quits.
 /// What the surface starts with: the theme to draw, and where a change to it
