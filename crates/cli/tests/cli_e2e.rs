@@ -4490,6 +4490,136 @@ async fn a_local_sign_out_revokes_over_the_pipe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A revoked local session must not strand this machine's own CLI:
+/// the interactive reauth signs in over the pipe it already lives on
+/// (no remote registration exists on this profile), stores the fresh
+/// credential, and the connection it returns carries the account.
+/// Before the pipe branch, this state dead-ended every command with
+/// "This client has no host" while the host sat on the same pipe.
+#[tokio::test]
+async fn reauth_without_a_target_signs_in_over_the_pipe() {
+    let dir = unique_dir("reauth-pipe");
+    remote::save_account(
+        &dir,
+        &openbutler_protocol::AccountFile::new("owner", "test-stamp"),
+    )
+    .expect("the stored account");
+    remote::save_session(
+        &dir,
+        &remote::StoredSession {
+            session_id: "ses-DEAD00001".to_owned(),
+            token: "obt_dead".to_owned(),
+            expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .expect("the dead session");
+    let responder: Responder = Arc::new(|request| match request.action.as_str() {
+        "auth" => {
+            if request.get("token").and_then(Value::as_str) == Some("obt_dead") {
+                DaemonResponse::Failure {
+                    version: openbutler_protocol::DAEMON_PROTOCOL_VERSION,
+                    id: request.id.clone(),
+                    ok: false,
+                    error: openbutler_protocol::SESSION_REFUSED.to_owned(),
+                }
+            } else {
+                success(request, json!({ "authenticated": true }))
+            }
+        }
+        "login" => success(
+            request,
+            json!({
+                "deviceId": "dev-pipe",
+                "token": "obt_pipe_new",
+                "expiresAt": "2099-01-01T00:00:00.000Z"
+            }),
+        ),
+        "whoami" => success(
+            request,
+            json!({
+                "line": "owner (local) - admin - via pipe",
+                "user": "owner",
+                "role": "admin",
+                "door": "pipe",
+                "keys": []
+            }),
+        ),
+        other => panic!("unexpected action: {other}"),
+    });
+    // Two sequential connections on one endpoint: the refused first
+    // dial and the reauth dial that follows it. Both instances are
+    // created up front (windows) so the second dial queues instead of
+    // racing the first instance's teardown.
+    #[cfg(windows)]
+    let _server = {
+        let name = openbutler_protocol::endpoint::endpoint_for(
+            &openbutler_cli::data_dir::canonical_absolute(&dir),
+        )
+        .socket_name();
+        let mut first_options = tokio::net::windows::named_pipe::ServerOptions::new();
+        first_options.first_pipe_instance(true);
+        let first = first_options.create(&name).unwrap();
+        let mut second_options = tokio::net::windows::named_pipe::ServerOptions::new();
+        second_options.first_pipe_instance(false);
+        let second = second_options.create(&name).unwrap();
+        tokio::spawn(async move {
+            for mut server in [first, second] {
+                server.connect().await.unwrap();
+                frame_loop(&mut server, responder.clone()).await;
+            }
+        })
+    };
+    #[cfg(not(windows))]
+    let _server = {
+        let path = openbutler_protocol::endpoint::endpoint_for(
+            &openbutler_cli::data_dir::canonical_absolute(&dir),
+        )
+        .target()
+        .clone();
+        let openbutler_protocol::endpoint::Endpoint::UnixSocket(path) = path else {
+            panic!("posix endpoint must be a unix socket");
+        };
+        let _ = std::fs::remove_file(&path);
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                frame_loop(&mut stream, responder.clone()).await;
+            }
+        })
+    };
+
+    let mut prompt = ScriptedPrompt(vec!["the-password".to_owned()]);
+    let mut client = commands::signin::open_with(&dir, &mut prompt)
+        .await
+        .expect("the pipe reauth signs in");
+    let stored = remote::load_session(&dir)
+        .expect("the credential store reads")
+        .expect("a fresh session was stored");
+    assert_eq!(
+        stored.token, "obt_pipe_new",
+        "the fresh credential replaces the dead one"
+    );
+    assert_eq!(stored.session_id, "dev-pipe");
+
+    let answer = client
+        .call(&openbutler_protocol::DaemonRequest::new(
+            "t-whoami", "whoami",
+        ))
+        .await
+        .expect("the reauthenticated connection carries commands");
+    let DaemonResponse::Success { result, .. } = answer else {
+        panic!("whoami refused after reauth: {answer:?}");
+    };
+    assert_eq!(
+        result["line"].as_str(),
+        Some("owner (local) - admin - via pipe"),
+        "the account's own line, not the machine identity"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // --- the origin executor relay (faz8b task1) -----------------------------
 
 /// The relay contract: the daemon binary's exit class decides —0/2 are

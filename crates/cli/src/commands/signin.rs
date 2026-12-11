@@ -48,18 +48,12 @@ pub async fn open_with(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result
     }
 }
 
-/// Signs in with the stored identity: the account names who, the target
-/// says where, the prompt asks for the password once. The login connection
-/// itself is already admitted, so it is the client the caller wanted.
+/// Signs in with the stored identity: the account names who, the
+/// target (or this machine's own pipe, when no remote host is
+/// registered) says where, the prompt asks for the password once.
+/// The login connection itself is already admitted, so it is the
+/// client the caller wanted.
 async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client, CliError> {
-    let target = remote::load_target(data_dir)
-        .map_err(CliError::Backend)?
-        .ok_or_else(|| {
-            CliError::Answer(
-                "This client has no host. Register one first: openbutler connect <host:port>."
-                    .to_owned(),
-            )
-        })?;
     let account = remote::load_account(data_dir)
         .map_err(CliError::Backend)?
         .ok_or_else(|| {
@@ -68,11 +62,22 @@ async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client
             )
         })?;
     let password = prompt.ask(&format!("Password for {}: ", account.username))?;
-    let address = format!("{}:{}", target.host, target.port);
-    let mut client = Client::dial_remote(&address, data_dir).await?;
-    let issued = client
-        .login(&account.username, &password, &target.device)
-        .await?;
+    let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
+    let (device, mut client) = match &target {
+        Some(target) => {
+            let address = format!("{}:{}", target.host, target.port);
+            (
+                target.device.clone(),
+                Client::dial_remote(&address, data_dir).await?,
+            )
+        }
+        // No registered host: this profile lives on the local door —
+        // the same pipe `login` itself signs in through. Reaching it
+        // needs no registration; demanding one here dead-ended every
+        // command after a local session was revoked or expired.
+        None => ("local".to_owned(), Client::connect_local(data_dir).await?),
+    };
+    let issued = client.login(&account.username, &password, &device).await?;
     remote::save_session(
         data_dir,
         &remote::StoredSession {
