@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
 
+### Fixed
+
+- TUI batcher: a text run's flush deadline is now fixed when the run
+  opens. It was re-armed from the latest delta on every frame, so a
+  steady token stream postponed painting indefinitely instead of
+  flushing every 24 ms as intended.
+
+## [0.0.23] - 2026-12-11
+
 ## [0.0.23] - 2026-12-11
 
 ### Changed
