@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
 
+### Fixed
+
+- Help visibility: a parent command (`daemon`, `executor`, `sessions`,
+  `config`) whose every subcommand is hidden for the held capabilities
+  now hides itself too. Clap's automatic `help` subcommand was counted
+  as a visible child, which made the parent-hiding unreachable.
+
 ## [0.0.23] - 2026-12-11
 
 ### Changed
