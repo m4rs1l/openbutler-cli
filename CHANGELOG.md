@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Help visibility: `config` no longer hides itself when only its
+  `update` switch is gated away. Its bare screen is gated on
+  `status.read` at the root, so a key holder who lacks
+  `settings.manage` still sees `config` (without the switch) in
+  help, instead of losing the row entirely.
+
 ## [0.0.24] - 2026-12-11
 
 ### Added

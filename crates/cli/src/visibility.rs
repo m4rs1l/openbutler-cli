@@ -150,12 +150,37 @@ pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
         return command;
     };
     hide_named(&mut command, keys, required_capability);
-    // The two parents: their children carry the rows, and a parent whose
-    // every child is hidden goes with them.
-    hide_children(&mut command, "daemon", keys, daemon_capability);
-    hide_children(&mut command, "executor", keys, executor_capability);
-    hide_children(&mut command, "sessions", keys, sessions_capability);
-    hide_children(&mut command, "config", keys, config_capability);
+    // The parents: their children carry the rows, and a parent whose
+    // every child is hidden goes with them - unless its bare action
+    // (no subcommand) is itself visible for the held keys.
+    hide_children(
+        &mut command,
+        "daemon",
+        keys,
+        daemon_capability,
+        daemon_capability("status"),
+    );
+    hide_children(
+        &mut command,
+        "executor",
+        keys,
+        executor_capability,
+        executor_capability("status"),
+    );
+    hide_children(
+        &mut command,
+        "sessions",
+        keys,
+        sessions_capability,
+        Some("sessions.read"),
+    );
+    hide_children(
+        &mut command,
+        "config",
+        keys,
+        config_capability,
+        required_capability("config"),
+    );
     command
 }
 
@@ -185,6 +210,7 @@ fn hide_children(
     parent: &str,
     keys: &[String],
     table: fn(&str) -> Option<&'static str>,
+    bare: Option<&'static str>,
 ) {
     let Some(decision) = command.find_subcommand_mut(parent).map(|child| {
         child
@@ -198,7 +224,10 @@ fn hide_children(
     }) else {
         return;
     };
-    let mut visible_children = 0usize;
+    // The bare action counts as a visible child when its capability
+    // is held: `config` with only `status.read` shows no `update`
+    // switch but keeps its bare screen.
+    let mut visible_children = usize::from(bare.is_some_and(|cap| visible(Some(cap), keys)));
     if let Some(child) = command.find_subcommand_mut(parent) {
         for (name, hide) in &decision {
             if *hide {
@@ -380,11 +409,16 @@ mod tests {
             );
         }
         // `config` is root-gated on status.read, so it needs that key to
-        // reach the children decision at all - its only child still
-        // needs settings.manage.
+        // reach the children decision at all - but its bare screen is
+        // exactly that key's surface, so it stays while only the
+        // `update` switch (settings.manage) is hidden.
         assert!(
-            parent_hidden("config", &["status.read".to_owned()]),
-            "`config` must hide itself when `update` is its only child and settings.manage is not held"
+            !parent_hidden("config", &["status.read".to_owned()]),
+            "`config` must stay visible for its bare screen while `update` is hidden"
+        );
+        assert!(
+            parent_hidden("config", &unrelated),
+            "`config` must hide itself when neither its bare screen nor its switch is visible"
         );
         // One visible child keeps the parent.
         assert!(
@@ -448,6 +482,14 @@ mod tests {
             assert!(
                 name == "help" || sessions_capability(name).is_some(),
                 "sessions subcommand `{name}` has no visibility classification"
+            );
+        }
+        let config = command.find_subcommand("config").expect("config row");
+        for row in config.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || config_capability(name).is_some(),
+                "config subcommand `{name}` has no visibility classification"
             );
         }
     }
