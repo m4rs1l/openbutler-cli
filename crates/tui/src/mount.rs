@@ -71,7 +71,7 @@ fn mount(app: &App, session: Session, options: Options) {
         let board = Rc::clone(&board);
         let tell = Rc::clone(&tell);
         input.on_submit(move |cx, text| {
-            with_board(&board, |mut board| {
+            with_board(&board, |board| {
                 let line = text.trim().to_owned();
                 if line.is_empty() {
                     return;
@@ -116,15 +116,15 @@ fn mount(app: &App, session: Session, options: Options) {
         let board = Rc::clone(&board);
         let tell = Rc::clone(&tell);
         app.on_key_capture(move |cx, key| {
-            with_board(&board, |mut board| {
+            with_board(&board, |board| {
                 match read_key(key) {
                     // A selection is what Ctrl+C is for first: copying never
                     // quarrels with quitting or clearing the line.
                     Key::Copy => {
-                        copy_selection(&mut board, cx.app(), false);
+                        copy_selection(board, cx.app(), false);
                     }
                     Key::CtrlC if cx.app().selected_text().is_some() => {
-                        copy_selection(&mut board, cx.app(), true);
+                        copy_selection(board, cx.app(), true);
                     }
                     // An empty composer means quit; a line means "clear it", so a
                     // fat-fingered Ctrl+C never throws away a half-written turn.
@@ -270,7 +270,7 @@ fn mount(app: &App, session: Session, options: Options) {
     {
         let board = Rc::clone(&board);
         app.on_paste(move |cx, text| {
-            with_board(&board, |mut board| {
+            with_board(&board, |board| {
                 if board.search.is_some() {
                     board.search_input.insert(text);
                 } else {
@@ -297,7 +297,7 @@ fn mount(app: &App, session: Session, options: Options) {
         let tell = Rc::clone(&tell);
         let watching = Rc::new(Cell::new(false));
         app.set_interval(TICK, move |cx| {
-            with_board(&shared, |mut board| {
+            with_board(&shared, |board| {
                 let app = cx.app();
                 board.sync_slash(app);
                 board.fit(app);
@@ -307,7 +307,7 @@ fn mount(app: &App, session: Session, options: Options) {
                 if let Some(query) = board.take_search() {
                     tell(Command::Search(query));
                 }
-                drain(app, &mut board, &shared_session);
+                drain(app, board, &shared_session);
                 // A running turn streams, and a stream is only visible if frames
                 // keep coming between keystrokes.
                 if board.run.busy && !watching.replace(true) {
@@ -315,11 +315,11 @@ fn mount(app: &App, session: Session, options: Options) {
                     let session = Rc::clone(&shared_session);
                     let watching = Rc::clone(&watching);
                     app.animate(move |cx, _since| {
-                        with_board(&board, |mut board| {
+                        with_board(&board, |board| {
                             let app = cx.app();
                             board.fit(app);
                             board.pulse(app);
-                            drain(app, &mut board, &session);
+                            drain(app, board, &session);
                             if board.run.busy {
                                 return true;
                             }

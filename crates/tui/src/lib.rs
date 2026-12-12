@@ -23,10 +23,6 @@ use render::*;
 
 use std::time::Duration;
 
-use opentui::prelude::*;
-
-use session::Tone;
-
 mod input;
 mod mount;
 mod render;
@@ -34,7 +30,6 @@ mod row;
 mod theme;
 
 pub use board::Board;
-pub(crate) use mount::copy_selection;
 pub use mount::{Options, run, run_with};
 
 /// How often the painted screen looks for new changes. Faster than a blink and
@@ -54,11 +49,12 @@ mod tests {
     use super::*;
     use crate::input::{Key, esc_press, key_command, read_key, submit_command};
     use crate::theme::{ACCENT, THEMES, palette};
+    use opentui::prelude::*;
     use opentui::testing::TestApp;
     use session::Found;
     use session::{
-        Approval, Change, Command, Entry, Head, Question, RunView, SavedSession, Stream, Tool,
-        ToolState,
+        Approval, Change, Command, Entry, Head, Question, RunView, SavedSession, Stream, Tone,
+        Tool, ToolState,
     };
 
     fn screen(app: &TestApp) -> String {
