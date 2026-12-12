@@ -4,7 +4,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::lifecycle::{render_started, status_report};
 use super::wire::{call_on, decode_status};
 use crate::CliError;
 use crate::client::ClientError;
@@ -550,4 +549,72 @@ pub(crate) fn resolve_daemon_exe() -> Result<std::path::PathBuf, CliError> {
          `openbutler connect <address> <user>`."
             .to_owned(),
     ))
+}
+
+/// The start block: the source's lines, plain (this CLI has no color
+/// chrome); the `entry` line stays conditional on the daemon sending
+/// one (this daemon answers `entry: null`).
+pub(crate) fn render_started(
+    status: &openbutler_protocol::DaemonStatus,
+    listener: Option<&str>,
+    cleared: bool,
+    was_running: bool,
+) -> String {
+    let mut text = String::new();
+    text.push_str("The machine custodian starts when a TUI turn arrives.");
+    text.push_str(&format!("\nBackground host running (pid {}).", status.pid));
+    if let Some(entry) = &status.entry {
+        text.push_str(&format!("\n{:<14} {}", "entry:", entry));
+    }
+    // The source's positions (L1806-1810): the saved listener, the restart
+    // note when the host was already up, then the cleared note.
+    if let Some(spec) = listener {
+        text.push_str(&format!(
+            "\n{}",
+            crate::ui::kv("Listener", &format!("{spec} (remote clients attach here)"))
+        ));
+        if was_running {
+            // The source said `openbutler restart` (cli-main.ts L1808); this
+            // surface has only the explicit `daemon restart`, so the hint
+            // names a command that exists (a divergence, documented).
+            text.push_str(&format!(
+                "\n{}",
+                crate::ui::info(
+                    "The saved listener applies on the next `openbutler daemon restart`."
+                )
+            ));
+        }
+    }
+    if cleared {
+        text.push_str(&format!(
+            "\n{}",
+            crate::ui::info("Remote listener cleared; this host binds no listener.")
+        ));
+    }
+    text.push_str(
+        "\nIt stays alive after this terminal closes. Stop it with `openbutler daemon stop`.",
+    );
+    text
+}
+
+/// The host's status decoded (the render, the stop flow and the start
+/// readiness probe all speak through this).
+pub(crate) async fn status_report(
+    data_dir: &Path,
+) -> Result<openbutler_protocol::DaemonStatus, CliError> {
+    // The version this client carries rides along: the host computes the
+    // skew sentence from its own build, and every client hears the same line.
+    let result = crate::commands::ask_with(
+        data_dir,
+        "status",
+        (
+            "clientVersion",
+            serde_json::json!(env!("CARGO_PKG_VERSION")),
+        ),
+    )
+    .await?;
+    serde_json::from_value(result).map_err(|source| CliError::Decode {
+        action: "status",
+        source,
+    })
 }
