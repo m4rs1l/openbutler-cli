@@ -5,13 +5,13 @@ use opentui::prelude::*;
 
 /// The search modal: the query being typed, what came back, and when it last
 /// changed, so one keystroke burst makes one request.
-pub(crate) struct SearchState {
-    pub(crate) query: String,
-    pub(crate) asked: String,
-    pub(crate) lines: Vec<String>,
-    pub(crate) total: i64,
-    pub(crate) pending: bool,
-    pub(crate) changed: std::time::Instant,
+pub(super) struct SearchState {
+    query: String,
+    asked: String,
+    lines: Vec<String>,
+    total: i64,
+    pub(super) pending: bool,
+    changed: std::time::Instant,
 }
 
 impl Board {
@@ -45,7 +45,7 @@ impl Board {
     /// The host words a whole screen, header and footer included, because its
     /// own pager shows it that way. A modal has its own title and its own
     /// count, so those two lines are dropped here rather than shown twice.
-    pub(crate) fn draw_search(&self, app: &App) {
+    pub(super) fn draw_search(&self, app: &App) {
         let _ = app;
         let Some(search) = &self.search else {
             return;

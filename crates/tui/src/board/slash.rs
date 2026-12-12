@@ -7,14 +7,14 @@ use crate::session::{Command, Entry, Tone};
 use crate::theme::{ACCENT, ON_ACCENT, THEMES, palette};
 
 /// One command the composer understands.
-pub(crate) struct CommandSpec {
-    pub(crate) name: &'static str,
-    pub(crate) about: &'static str,
+struct CommandSpec {
+    name: &'static str,
+    about: &'static str,
 }
 
 /// Every command, in the order the menu lists them. A command exists here only
 /// if it does something: the list is the promise, not a wish.
-pub(crate) const COMMANDS: &[CommandSpec] = &[
+const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "/help",
         about: "keys and commands",
@@ -54,9 +54,9 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
 ];
 
 /// The `/` menu: what was typed, what it matches, and which row is chosen.
-pub(crate) struct SlashState {
-    pub(crate) matches: Vec<&'static CommandSpec>,
-    pub(crate) selected: usize,
+pub(super) struct SlashState {
+    matches: Vec<&'static CommandSpec>,
+    selected: usize,
 }
 
 impl Board {

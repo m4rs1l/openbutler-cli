@@ -30,60 +30,60 @@ use crate::theme::{ACCENT, SURFACE, markdown_colors};
 
 /// How wide a popup may grow. Fixed like legacy's: a panel wider than this
 /// reads as a page, not as a popup.
-pub(crate) const PANEL_MAX: i32 = 72;
+const PANEL_MAX: i32 = 72;
 
 /// How many chats the picker shows at once.
-pub(crate) const PICKER_ROWS: usize = 10;
+const PICKER_ROWS: usize = 10;
 
 /// A paste longer than this is folded: the composer is for a line, not a log.
-pub(crate) const PASTE_INLINE: usize = 1_200;
+const PASTE_INLINE: usize = 1_200;
 
 /// How long a notification stays before it takes itself down.
-pub(crate) const NOTICE_LIFE: Duration = Duration::from_secs(6);
+const NOTICE_LIFE: Duration = Duration::from_secs(6);
 
 /// How many search rows the modal shows at once: a screen of them, so the
 /// count line and the footer still fit.
-pub(crate) const SEARCH_ROWS: usize = 8;
+const SEARCH_ROWS: usize = 8;
 
 /// The screen, and what it knows about the session.
 pub struct Board {
-    pub(crate) messages: View,
+    messages: View,
     /// Space above the conversation while it is shorter than the viewport.
-    pub(crate) spacer: View,
+    spacer: View,
     /// The gap last applied, so the tick does not relayout for nothing.
-    pub(crate) gap: Cell<f32>,
+    gap: Cell<f32>,
     pub(crate) scroll: ScrollBox,
-    pub(crate) stage: View,
-    pub(crate) greeting: View,
+    stage: View,
+    greeting: View,
     /// The three greeting lines, kept so a theme change can restyle them.
-    pub(crate) brand: Text,
-    pub(crate) headline: Text,
-    pub(crate) keys: Text,
+    brand: Text,
+    headline: Text,
+    keys: Text,
     /// The composer frame, for its rule colour.
-    pub(crate) composer: View,
+    composer: View,
     /// The theme the surface is drawing with, by name.
     pub(crate) theme_name: RefCell<String>,
     /// Writes the chosen theme where the next run finds it.
     pub(crate) save_theme: Option<ThemeSaver>,
     /// The rule that replaces the greeting once the chat has entries.
-    pub(crate) hairline: Text,
+    hairline: Text,
     /// The full-width box the hairline is measured against.
-    pub(crate) hairline_box: View,
+    hairline_box: View,
     pub(crate) footer_left: Text,
-    pub(crate) footer_right: Text,
+    footer_right: Text,
     pub(crate) input: Textarea,
     /// The popup panel: centred, on the flat surface, used for the picker and
     /// the key list.
-    pub(crate) overlay: View,
+    overlay: View,
     /// The panel above the composer: a pending tool call or a question.
-    pub(crate) panel: View,
+    panel: View,
     /// Every row on screen with the dimming it was born with, so the veil can
     /// be lifted exactly.
     pub(crate) rows: HashMap<i64, Row>,
-    pub(crate) locals: Vec<Row>,
-    pub(crate) head: Option<Head>,
+    locals: Vec<Row>,
+    head: Option<Head>,
     pub(crate) run: RunView,
-    pub(crate) saved: Vec<SavedSession>,
+    saved: Vec<SavedSession>,
     /// The chat picker, open on the selected row.
     pub(crate) picker: Option<usize>,
     /// Whether the transcript follows the tail: the operator scrolling up
@@ -94,49 +94,49 @@ pub struct Board {
     /// The `/` menu, when the composer is naming a command.
     pub(crate) slash: Option<SlashState>,
     /// The composer text the menu was last built from.
-    pub(crate) slash_seen: String,
-    pub(crate) slash_menu: View,
+    slash_seen: String,
+    slash_menu: View,
     /// The search modal has its own stage and input: the popup panel is rebuilt
     /// on every refresh, and a rebuilt input would lose focus mid-word.
-    pub(crate) search_stage: View,
+    search_stage: View,
     pub(crate) search_input: Input,
-    pub(crate) search_hits: Text,
+    search_hits: Text,
     pub(crate) search: Option<SearchState>,
     /// Submitted lines, oldest first, for up/down recall.
-    pub(crate) history: Vec<String>,
+    history: Vec<String>,
     /// Where recall points, counted back from the newest line.
-    pub(crate) recall: Option<usize>,
+    recall: Option<usize>,
     /// The line that was being written when recall started.
-    pub(crate) draft: String,
+    draft: String,
     /// Which approval action is chosen.
     pub(crate) approve_at: usize,
     /// Which question option is chosen.
     pub(crate) answer_at: usize,
     /// The card that says how many turns wait for a gap.
-    pub(crate) queue_card: View,
-    pub(crate) queue_text: Text,
+    queue_card: View,
+    queue_text: Text,
     /// The query waiting to go to the host, taken once by the tick.
-    pub(crate) ask: Option<String>,
+    ask: Option<String>,
     /// Whether Esc has been pressed once and is waiting for the second.
     pub(crate) armed: Option<Instant>,
     /// The notification stack in the top-right corner: what went wrong, and
     /// what the client did about it.
-    pub(crate) notice_stack: View,
+    notice_stack: View,
     /// The live notifications and when they were raised, so they can go away.
-    pub(crate) notices: RefCell<Vec<(View, Instant)>>,
+    notices: RefCell<Vec<(View, Instant)>>,
     /// The last save error already announced, so one failure is one notice.
-    pub(crate) toast_seen: RefCell<String>,
+    toast_seen: RefCell<String>,
     /// What the operator wrote while the host was busy, newest last: the card
     /// shows the words, not only the count.
-    pub(crate) queued_previews: Vec<String>,
+    queued_previews: Vec<String>,
     /// Pastes too large to sit in the composer as they are: folded to a marker
     /// and put back when the line is sent.
-    pub(crate) pastes: Vec<String>,
+    pastes: Vec<String>,
     /// Which pulse frame the running marker is on.
-    pub(crate) pulse_at: usize,
+    pulse_at: usize,
     /// Whether a tool's output and a thought's body are open.
     pub(crate) expand: bool,
-    pub(crate) started: bool,
+    started: bool,
 }
 
 impl Board {
@@ -498,7 +498,7 @@ impl Board {
 
     /// Whether the first turn has happened: the greeting and the empty state
     /// are gone and the conversation owns the screen.
-    pub(crate) fn open(&mut self) {
+    fn open(&mut self) {
         if self.started {
             return;
         }
@@ -542,7 +542,7 @@ impl Board {
         }
     }
 
-    pub(crate) fn place(&mut self, app: &App, index: i64, entry: Entry) {
+    fn place(&mut self, app: &App, index: i64, entry: Entry) {
         let row = self.build_row(app, &entry);
         self.messages.child(&row.view);
         self.rows.insert(index, row);
@@ -550,13 +550,13 @@ impl Board {
     }
 
     /// Keeps the newest row in view unless the operator scrolled away from it.
-    pub(crate) fn gaze(&self) {
+    fn gaze(&self) {
         if self.follow {
             self.scroll.scroll_to_bottom();
         }
     }
 
-    pub(crate) fn place_local(&mut self, app: &App, entry: Entry) {
+    fn place_local(&mut self, app: &App, entry: Entry) {
         let row = self.build_row(app, &entry);
         self.messages.child(&row.view);
         self.locals.push(row);
@@ -567,7 +567,7 @@ impl Board {
 
     /// Dims every row while a popup is up, and puts back exactly the dimming
     /// each row was born with when it closes.
-    pub(crate) fn veil(&self, app: &App, veiled: bool) {
+    fn veil(&self, app: &App, veiled: bool) {
         for row in self.rows.values().chain(self.locals.iter()) {
             row.shade(app, veiled);
         }
@@ -575,7 +575,7 @@ impl Board {
 
     /// The block one entry becomes: markdown for an answer, styled text for
     /// everything else, each followed by one blank row like legacy's.
-    pub(crate) fn build_row(&self, app: &App, entry: &Entry) -> Row {
+    fn build_row(&self, app: &App, entry: &Entry) -> Row {
         let dim = is_dim(entry);
         let text = text_of_entry(entry);
         let view = View::new(app).margin_edge(Edge::Bottom, 1);
@@ -623,7 +623,7 @@ impl Board {
     }
 
     /// Whether the pointer is on this row, in the terminal's own cells.
-    pub(crate) fn covers(row: &Row, x: f64, y: f64) -> bool {
+    fn covers(row: &Row, x: f64, y: f64) -> bool {
         let rect = row.view.rect();
         let (left, top) = (rect.screen_x, rect.screen_y);
         let (right, bottom) = (left + f64::from(rect.width), top + f64::from(rect.height));

@@ -10,7 +10,7 @@ use crate::theme::{ACCENT, ON_ACCENT};
 impl Board {
     /// A pending tool call, as legacy draws it: a bordered panel above the
     /// composer with a warning title, the command, why it asks, and the keys.
-    pub(crate) fn approval(&self, app: &App, approval: &Approval) {
+    pub(super) fn approval(&self, app: &App, approval: &Approval) {
         self.panel.add(
             &Text::new(app, "! approval required")
                 .bold()

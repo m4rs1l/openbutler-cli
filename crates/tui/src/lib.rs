@@ -34,6 +34,7 @@ mod row;
 mod theme;
 
 pub use board::Board;
+pub(crate) use mount::copy_selection;
 pub use mount::{Options, run, run_with};
 
 /// How often the painted screen looks for new changes. Faster than a blink and
@@ -42,29 +43,6 @@ const TICK: Duration = Duration::from_millis(16);
 
 /// How long an armed Esc stays armed: legacy starts a timer on the first press.
 const ARM_WINDOW: Duration = Duration::from_secs(5);
-/// word back leaves the operator wondering whether it took.
-fn copy_selection(board: &mut Board, app: &App, quiet_when_empty: bool) {
-    let Some(text) = app.selected_text() else {
-        if !quiet_when_empty {
-            board.notify(app, "nothing is selected", "", Tone::Warn);
-            app.request_redraw();
-        }
-        return;
-    };
-    let copied = app.copy_to_clipboard(&text);
-    let count = text.chars().count();
-    if copied {
-        board.notify(app, &format!("copied {count} chars"), "", Tone::Info);
-    } else {
-        board.notify(
-            app,
-            "the clipboard did not take it",
-            &format!("the selection is {count} chars"),
-            Tone::Warn,
-        );
-    }
-    app.request_redraw();
-}
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]

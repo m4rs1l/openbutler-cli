@@ -68,7 +68,7 @@ impl Board {
 
     /// A question is a panel above the composer: the question in bold, the
     /// options numbered, and the composer still there to take a free answer.
-    pub(crate) fn question(&self, app: &App, question: &Question) {
+    pub(super) fn question(&self, app: &App, question: &Question) {
         self.panel
             .add(&Text::new(app, question.text.clone()).bold());
         for (position, option) in question.options.iter().enumerate() {
@@ -96,17 +96,17 @@ impl Board {
     /// The popup frame, as legacy draws it: a bold title, one blank row, the
     /// body, one blank row, and a dim hint. No border; the flat panel is what
     /// separates it from the chat behind.
-    pub(crate) fn popup_title(&self, app: &App, title: String) {
+    fn popup_title(&self, app: &App, title: String) {
         self.overlay.add(&Text::new(app, title).bold());
         self.overlay.add(&Text::new(app, " "));
     }
 
-    pub(crate) fn popup_hint(&self, app: &App, hint: &str) {
+    fn popup_hint(&self, app: &App, hint: &str) {
         self.overlay.add(&Text::new(app, " "));
         self.overlay.add(&Text::new(app, hint.to_owned()).dim());
     }
 
-    pub(crate) fn picker_body(&self, app: &App) {
+    fn picker_body(&self, app: &App) {
         let chats = self.filtered();
         self.popup_title(app, format!("chats · {}", chats.len()));
         let selected = self.picker.unwrap_or(0);
@@ -186,7 +186,7 @@ impl Board {
         self.popup_hint(app, "↑↓ select · type to search · Enter open · Esc close");
     }
 
-    pub(crate) fn help_body(&self, app: &App) {
+    fn help_body(&self, app: &App) {
         self.popup_title(app, "keys".to_owned());
         for line in [
             "Enter       send the line",
@@ -225,7 +225,7 @@ impl Board {
 
     /// Moves the picker's cursor, wrapping at both ends.
     /// The chats the search in the composer still matches.
-    pub(crate) fn filtered(&self) -> Vec<&SavedSession> {
+    fn filtered(&self) -> Vec<&SavedSession> {
         let query = self.input.text().trim().to_lowercase();
         self.saved
             .iter()
