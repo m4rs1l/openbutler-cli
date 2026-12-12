@@ -38,7 +38,7 @@ impl Batcher {
             } => match &mut self.open {
                 Some(open) if open.index == index && open.stream == stream => {
                     open.text.push_str(&delta);
-                    if open.text.len() >= BATCH_BYTES {
+                    if open.text.len() >= BATCH_BYTES || now >= open.deadline {
                         self.drain()
                     } else {
                         Vec::new()

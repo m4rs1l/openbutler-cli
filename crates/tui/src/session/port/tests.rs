@@ -382,6 +382,22 @@ fn a_later_delta_does_not_postpone_the_flush_deadline() {
     assert_eq!(batcher.wait(opened + FLUSH_AFTER), Duration::ZERO);
 }
 
+/// A delta that arrives at or after the deadline is painted with
+/// the run it joins, not held for another cycle: the bound is a
+/// bound even when the flush timer loses every select race.
+#[test]
+fn a_delta_arriving_at_the_deadline_flushes_the_run() {
+    let mut batcher = Batcher::default();
+    let opened = Instant::now();
+    batcher.take(append_text(0, "a"), opened);
+    let ready = batcher.take(append_text(0, "b"), opened + FLUSH_AFTER);
+    assert_eq!(ready.len(), 1, "{ready:#?}");
+    assert!(
+        matches!(&ready[0], Change::AppendText { delta, .. } if delta == "ab"),
+        "{ready:#?}"
+    );
+}
+
 /// A run that grows past the cap is released without waiting for the
 /// deadline, so a burst of tokens cannot grow the buffer without bound.
 #[test]
