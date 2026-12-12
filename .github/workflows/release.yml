@@ -19,7 +19,7 @@ env:
   # The pinned daemon release the embedded executor comes from (D2 in
   # the packaging spec): bump together with the tested pair. The
   # asset must exist before a CLI release can build.
-  EXECUTOR_DAEMON_TAG: "v0.1.1"
+  EXECUTOR_DAEMON_TAG: "v0.1.3"
 
 jobs:
   # A tag is a promise that the tree passes its own gates. The release refuses
