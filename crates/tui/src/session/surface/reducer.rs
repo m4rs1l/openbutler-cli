@@ -82,6 +82,33 @@ impl Surface {
             }
             DaemonEvent::Patch { version, patch } => {
                 self.check(*version)?;
+                // Validate the delta indices against the state this
+                // patch would produce, before anything mutates: a
+                // refused patch must leave the surface exactly as it
+                // was (head included), or the appends it carried would
+                // consume indices the board never received.
+                if let Some(SessionEntriesPatch::Delta {
+                    append,
+                    append_text,
+                    ..
+                }) = &patch.entries_patch
+                {
+                    let projected_next = self.next_index + append.len() as i64;
+                    for delta in append_text {
+                        if delta.index < self.window_start {
+                            continue;
+                        }
+                        let received = (delta.index >= self.window_start
+                            && delta.index < self.window_end)
+                            || (delta.index >= self.append_base && delta.index < projected_next);
+                        if !received {
+                            return Err(Reject::Index {
+                                index: delta.index,
+                                next: projected_next,
+                            });
+                        }
+                    }
+                }
                 let head = head_of(&patch.session);
                 let mut changes = Vec::new();
                 if self.head.as_ref() != Some(&head) {

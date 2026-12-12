@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- TUI surface: a refused patch is now atomic. Delta indices are
+  validated against the state the patch would produce before any
+  mutation, so a patch carrying both an append and an unreceived
+  delta no longer consumes the append index it never delivered.
+
 ## [0.0.24] - 2026-12-11
 
 ### Added
