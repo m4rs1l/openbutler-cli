@@ -500,7 +500,11 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let script = dir.join("hung-control");
-        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("script");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' $$ > hung.pid\nexec sleep 30\n",
+        )
+        .expect("script");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
             .expect("executable script");
 
@@ -508,6 +512,10 @@ mod tests {
         let result =
             relay_with_timeout(&script, &dir, "--status", Duration::from_millis(100)).await;
         let elapsed = started.elapsed();
+        let pid = std::fs::read_to_string(dir.join("hung.pid"))
+            .expect("the script recorded its pid before sleeping")
+            .trim()
+            .to_owned();
         let _ = std::fs::remove_dir_all(&dir);
 
         match result {
@@ -518,5 +526,26 @@ mod tests {
             ),
         }
         assert!(elapsed < Duration::from_secs(5), "relay took {elapsed:?}");
+        // The bounded return is only half the contract: the child
+        // itself must be dead, not abandoned to sleep on. A killed
+        // child whose parent never waits lingers as a zombie, which
+        // still answers `kill -0` - so the death check reads the
+        // process state and treats Z as dead, like a reaped pid.
+        let alive = |pid: &str| {
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success()
+                        && !String::from_utf8_lossy(&output.stdout)
+                            .trim()
+                            .starts_with('Z')
+                })
+        };
+        let dead = (0..20).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            !alive(&pid)
+        });
+        assert!(dead, "hung control child {pid} survived the relay timeout");
     }
 }
