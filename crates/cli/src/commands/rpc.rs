@@ -413,6 +413,10 @@ mod tests {
         let rules: &[(&str, &[&str])] = &[
             ("println!(", &["lib.rs", "commands/terminal.rs"]),
             (
+                "print!(",
+                &["lib.rs", "commands/terminal.rs", "uninstall.rs"],
+            ),
+            (
                 "stdin()",
                 &[
                     "commands/terminal.rs",
