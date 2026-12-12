@@ -232,22 +232,29 @@ impl Client {
     }
 
     /// Dials this machine's own control plane (loopback, the pinned port).
-    /// The plane's loopback door trusts the machine itself the way the host
-    /// pipe does: the stored session is offered when there is one, an empty
-    /// auth frame when there is not - the peer address is the identity.
+    /// The plane's loopback door demands the machine credential: the
+    /// token file in the data directory only this machine's user can
+    /// read — the peer address alone proves no OS user. Without the
+    /// file (a plane that never generated one) a stored session is
+    /// offered instead and rides the ordinary verification arm.
     pub async fn connect_local_plane(data_dir: &Path) -> Result<Self, ClientError> {
         let address = format!(
             "127.0.0.1:{}",
             openbutler_protocol::DEFAULT_CONTROL_PLANE_PORT
         );
         let mut client = Self::dial_remote(&address, data_dir).await?;
-        // The frame needs a non-empty token to classify as `auth`; a
-        // local plane never verifies it (the peer address is the identity),
-        // so an absent session presents the marker instead of a secret.
-        let token = crate::remote::load_session(data_dir)
-            .map_err(ClientError::Backend)?
-            .map(|session| session.token)
-            .unwrap_or_else(|| "local".to_owned());
+        // The frame needs a non-empty token to classify as `auth`.
+        let plane_token = std::fs::read_to_string(data_dir.join("control-plane.token"))
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|token| !token.is_empty());
+        let token = match plane_token {
+            Some(token) => token,
+            None => crate::remote::load_session(data_dir)
+                .map_err(ClientError::Backend)?
+                .map(|session| session.token)
+                .unwrap_or_else(|| "local".to_owned()),
+        };
         client.authenticate(&token).await?;
         Ok(client)
     }

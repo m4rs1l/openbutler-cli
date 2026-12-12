@@ -15,6 +15,12 @@ on:
 permissions:
   contents: write
 
+env:
+  # The pinned daemon release the embedded executor comes from (D2 in
+  # the packaging spec): bump together with the tested pair. The
+  # asset must exist before a CLI release can build.
+  EXECUTOR_DAEMON_TAG: "v0.1.1"
+
 jobs:
   # A tag is a promise that the tree passes its own gates. The release refuses
   # to publish while fmt, clippy or the suite is red — a defect that ships once
@@ -113,10 +119,18 @@ jobs:
           stage="openbutler-${version}-${{ matrix.asset }}"
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/openbutler" "$stage/openbutler"
+          etag="${EXECUTOR_DAEMON_TAG#v}"
+          easset="openbutler-executor-${etag}-${{ matrix.asset }}.tar.gz"
+          curl -fsSL "https://github.com/m4rs1l/openbutler-daemon/releases/download/${EXECUTOR_DAEMON_TAG}/SHA256SUMS" -o daemon.SHA256SUMS
+          curl -fsSL "https://github.com/m4rs1l/openbutler-daemon/releases/download/${EXECUTOR_DAEMON_TAG}/${easset}" -o "$easset"
+          grep " ${easset}$" daemon.SHA256SUMS | sha256sum -c -
+          tar -xzf "$easset" -C "$stage"
+          rm -f "$easset" daemon.SHA256SUMS
           cp LICENSE README.md "$stage/"
           tar -czf "${stage}.tar.gz" "$stage"
           if [ "${{ matrix.asset }}" = "linux-amd64" ]; then
             "./$stage/openbutler" --version
+            "./$stage/openbutler-executor" --version
           fi
 
       - name: assemble (windows)
@@ -128,9 +142,20 @@ jobs:
           $stage = "openbutler-$version-${{ matrix.asset }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/openbutler.exe" "$stage/openbutler.exe"
+          $etag = $env:EXECUTOR_DAEMON_TAG -replace '^v', ''
+          $easset = "openbutler-executor-$etag-${{ matrix.asset }}.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/m4rs1l/openbutler-daemon/releases/download/$env:EXECUTOR_DAEMON_TAG/SHA256SUMS" -OutFile daemon.SHA256SUMS
+          Invoke-WebRequest -Uri "https://github.com/m4rs1l/openbutler-daemon/releases/download/$env:EXECUTOR_DAEMON_TAG/$easset" -OutFile $easset
+          $eline = (Get-Content daemon.SHA256SUMS | Where-Object { $_ -match " ${easset}$" } | Select-Object -First 1)
+          $eexpected = ($eline -split '\s+')[0]
+          $eactual = (Get-FileHash $easset -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $eexpected -or $eactual -ne $eexpected) { throw "Executor asset checksum mismatch" }
+          tar -xzf $easset -C $stage
+          Remove-Item $easset, daemon.SHA256SUMS
           Copy-Item LICENSE, README.md $stage
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           & "./$stage/openbutler.exe" --version
+          & "./$stage/openbutler-executor.exe" --version
 
       - name: assemble (macos)
         if: matrix.os == 'macos-latest'
@@ -141,6 +166,13 @@ jobs:
           stage="openbutler-${version}-${{ matrix.asset }}"
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/openbutler" "$stage/openbutler"
+          etag="${EXECUTOR_DAEMON_TAG#v}"
+          easset="openbutler-executor-${etag}-${{ matrix.asset }}.tar.gz"
+          curl -fsSL "https://github.com/m4rs1l/openbutler-daemon/releases/download/${EXECUTOR_DAEMON_TAG}/SHA256SUMS" -o daemon.SHA256SUMS
+          curl -fsSL "https://github.com/m4rs1l/openbutler-daemon/releases/download/${EXECUTOR_DAEMON_TAG}/${easset}" -o "$easset"
+          grep " ${easset}$" daemon.SHA256SUMS | shasum -a 256 -c -
+          tar -xzf "$easset" -C "$stage"
+          rm -f "$easset" daemon.SHA256SUMS
           cp LICENSE README.md "$stage/"
           tar -czf "${stage}.tar.gz" "$stage"
           if [ "${{ matrix.asset }}" = "darwin-arm64" ]; then
