@@ -5,7 +5,7 @@ use opentui::prelude::*;
 
 /// The search modal: the query being typed, what came back, and when it last
 /// changed, so one keystroke burst makes one request.
-pub(super) struct SearchState {
+pub(crate) struct SearchState {
     query: String,
     asked: String,
     pub(super) lines: Vec<String>,

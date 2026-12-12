@@ -54,7 +54,7 @@ const COMMANDS: &[CommandSpec] = &[
 ];
 
 /// The `/` menu: what was typed, what it matches, and which row is chosen.
-pub(super) struct SlashState {
+pub(crate) struct SlashState {
     matches: Vec<&'static CommandSpec>,
     selected: usize,
 }
