@@ -1,0 +1,271 @@
+//! One routed command: the dispatch from a parsed tree to its
+//! verb's handler.
+
+use crate::args::Command;
+use crate::args::{
+    ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand,
+    NotificationsCommand, OnOff, UserCommand,
+};
+use crate::commands;
+use crate::commands::run;
+use crate::error::CliError;
+use crate::uninstall;
+
+/// Runs one command and returns its rendered stdout text.
+///
+/// The data directory is a parameter (not a hidden env read) so tests can
+/// point the same code at a fixture endpoint; `main` passes the real one.
+pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
+    match command {
+        Command::Info { json } => commands::info::run(data_dir, json).await,
+        Command::Whoami { full } => commands::whoami::run(data_dir, full).await,
+        Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
+        Command::Events { command } => commands::ledger::events(data_dir, command).await,
+        Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
+        Command::Daemon { command } => match command.unwrap_or(DaemonCommand::Status) {
+            DaemonCommand::Status => commands::daemon::status(data_dir).await,
+            DaemonCommand::Stop => commands::daemon::stop(data_dir).await,
+            DaemonCommand::Restart => commands::daemon::restart(data_dir).await,
+            DaemonCommand::Run { listen, no_listen } => {
+                commands::daemon::run_foreground(data_dir, listen, no_listen)
+                    .await
+                    .map(|_| String::new())
+            }
+            DaemonCommand::Start { listen, no_listen } => {
+                commands::daemon::start(data_dir, listen, no_listen).await
+            }
+            DaemonCommand::Enable => commands::daemon::enable(data_dir).await,
+            DaemonCommand::Uninstall { purge } => {
+                commands::daemon::uninstall(data_dir, purge).await
+            }
+            DaemonCommand::Update => commands::daemon::update(data_dir).await,
+        },
+        Command::Executor { command } => match command.unwrap_or(ExecutorCommand::Status) {
+            ExecutorCommand::Start => commands::executor::start(data_dir).await,
+            ExecutorCommand::Status => commands::executor::status(data_dir).await,
+            ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
+            ExecutorCommand::Enable => commands::executor::enable(data_dir).await,
+            ExecutorCommand::Disable => commands::executor::disable(data_dir).await,
+            ExecutorCommand::Update => commands::executor::update(data_dir).await,
+        },
+        Command::Stop => commands::daemon::stop(data_dir).await,
+        Command::Uninstall {
+            purge,
+            dry_run,
+            force,
+        } => {
+            uninstall::run(
+                data_dir,
+                uninstall::Options {
+                    purge,
+                    dry_run,
+                    force,
+                },
+            )
+            .await
+        }
+        Command::Approve { index } => commands::approve::run(data_dir, index).await,
+        Command::ListModels {
+            provider,
+            filter,
+            limit,
+        } => commands::models::list(data_dir, provider, filter, limit).await,
+        Command::Restart => commands::daemon::restart(data_dir).await,
+        Command::Log {
+            set_level,
+            level,
+            event,
+            session,
+            code,
+            category,
+            since,
+            until,
+            limit,
+            follow,
+            oldest,
+        } => {
+            commands::log::run(
+                data_dir,
+                commands::log::Args {
+                    set_level,
+                    level,
+                    event,
+                    session,
+                    code,
+                    category,
+                    since,
+                    until,
+                    limit,
+                    follow,
+                    oldest,
+                },
+            )
+            .await
+        }
+        Command::Audit {
+            action,
+            actor,
+            result,
+            since,
+            until,
+            limit,
+            oldest,
+        } => {
+            commands::audit::run(
+                data_dir,
+                commands::audit::Args {
+                    action,
+                    actor,
+                    result,
+                    since,
+                    until,
+                    limit,
+                    oldest,
+                },
+            )
+            .await
+        }
+        Command::Notifications {
+            action,
+            unread,
+            limit,
+            kind,
+            json,
+        } => {
+            let action = action.map(|action| match action {
+                NotificationsCommand::Read { id, all } => {
+                    commands::notifications::Action::Read { id, all }
+                }
+            });
+            commands::notifications::run(
+                data_dir,
+                commands::notifications::Args {
+                    action,
+                    unread,
+                    limit,
+                    kind,
+                    json,
+                },
+            )
+            .await
+        }
+        Command::User { action } => {
+            let (action, password_stdin) = match action {
+                UserCommand::List { json } => (commands::user::Action::List { json }, false),
+                UserCommand::Add {
+                    username,
+                    role,
+                    password_stdin,
+                } => (
+                    commands::user::Action::Add { username, role },
+                    password_stdin,
+                ),
+                UserCommand::Remove { username } => {
+                    (commands::user::Action::Remove { username }, false)
+                }
+                UserCommand::Disable { username } => {
+                    (commands::user::Action::Disable { username }, false)
+                }
+                UserCommand::Enable { username } => {
+                    (commands::user::Action::Enable { username }, false)
+                }
+                UserCommand::Passwd => (commands::user::Action::Passwd, false),
+            };
+            commands::user::run(
+                data_dir,
+                commands::user::Args {
+                    action,
+                    password_stdin,
+                },
+            )
+            .await
+        }
+        Command::Usage {
+            days,
+            session,
+            model,
+            json,
+        } => commands::usage::run(data_dir, days, session, model, json).await,
+        // The wizard writes to the real terminal as it goes; through this
+        // buffered path the guard fires first, so a non-terminal caller
+        // gets the refusal sentence and no prompts.
+        Command::Setup => commands::setup::run(data_dir).await.map(|()| String::new()),
+
+        Command::Mcp { action } => commands::mcp::run(data_dir, action).await,
+        Command::Config { command } => match command {
+            Some(ConfigCommand::Update { state }) => {
+                commands::config::set_update(data_dir, matches!(state, OnOff::On)).await
+            }
+            None => commands::config::run(data_dir).await,
+        },
+        Command::About => commands::about::run(data_dir).await,
+        Command::Backup { command, json } => commands::backup::run(data_dir, json, command).await,
+
+        Command::Skills => commands::skills::run(data_dir).await,
+        Command::Keys { command } => {
+            let request = match command {
+                None | Some(KeysCommand::List) => commands::keys::KeysRequest::List,
+                Some(KeysCommand::Add { provider }) => {
+                    commands::keys::KeysRequest::Add { provider }
+                }
+                Some(KeysCommand::Remove { provider }) => {
+                    commands::keys::KeysRequest::Remove { provider }
+                }
+            };
+            commands::keys::run(data_dir, request).await
+        }
+        Command::Permissions {
+            mode,
+            review_timeout,
+            approval_timeout,
+            review_model,
+        } => {
+            commands::permissions::run(
+                data_dir,
+                mode,
+                review_timeout,
+                approval_timeout,
+                review_model,
+            )
+            .await
+        }
+        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op).await,
+        Command::Connect {
+            target,
+            username,
+            forget,
+            password_stdin,
+        } => {
+            commands::connect::run(
+                data_dir,
+                target,
+                username,
+                forget,
+                password_stdin,
+                &mut commands::connect::TerminalPrompt,
+            )
+            .await
+        }
+        Command::Login {
+            username,
+            password_stdin,
+        } => commands::login::run(data_dir, username, password_stdin).await,
+        Command::Logout { forget } => commands::logout::run(data_dir, forget).await,
+        Command::Device { command } => match command {
+            DeviceCommand::List => commands::device::list(data_dir).await,
+            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
+        },
+        // The buffered path (tests and callers without a terminal); the
+        // binary streams a run straight to the real stdio.
+        Command::Run { request } => {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            run::run(data_dir, run::RunOptions::new(request), &mut out, &mut err).await?;
+            let mut text = String::from_utf8_lossy(&out).into_owned();
+            if !err.is_empty() {
+                text.push_str(&String::from_utf8_lossy(&err));
+            }
+            Ok(text)
+        }
+    }
+}
