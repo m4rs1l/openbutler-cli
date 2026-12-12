@@ -8,8 +8,8 @@ use opentui::prelude::*;
 pub(super) struct SearchState {
     query: String,
     asked: String,
-    lines: Vec<String>,
-    total: i64,
+    pub(super) lines: Vec<String>,
+    pub(super) total: i64,
     pub(super) pending: bool,
     changed: std::time::Instant,
 }

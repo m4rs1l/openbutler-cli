@@ -71,7 +71,7 @@ fn mount(app: &App, session: Session, options: Options) {
         let board = Rc::clone(&board);
         let tell = Rc::clone(&tell);
         input.on_submit(move |cx, text| {
-            with_board(&board, |board| {
+            with_board(&board, |mut board| {
                 let line = text.trim().to_owned();
                 if line.is_empty() {
                     return;
@@ -116,7 +116,7 @@ fn mount(app: &App, session: Session, options: Options) {
         let board = Rc::clone(&board);
         let tell = Rc::clone(&tell);
         app.on_key_capture(move |cx, key| {
-            with_board(&board, |board| {
+            with_board(&board, |mut board| {
                 match read_key(key) {
                     // A selection is what Ctrl+C is for first: copying never
                     // quarrels with quitting or clearing the line.
@@ -270,7 +270,7 @@ fn mount(app: &App, session: Session, options: Options) {
     {
         let board = Rc::clone(&board);
         app.on_paste(move |cx, text| {
-            with_board(&board, |board| {
+            with_board(&board, |mut board| {
                 if board.search.is_some() {
                     board.search_input.insert(text);
                 } else {
@@ -297,7 +297,7 @@ fn mount(app: &App, session: Session, options: Options) {
         let tell = Rc::clone(&tell);
         let watching = Rc::new(Cell::new(false));
         app.set_interval(TICK, move |cx| {
-            with_board(&shared, |board| {
+            with_board(&shared, |mut board| {
                 let app = cx.app();
                 board.sync_slash(app);
                 board.fit(app);
@@ -315,7 +315,7 @@ fn mount(app: &App, session: Session, options: Options) {
                     let session = Rc::clone(&shared_session);
                     let watching = Rc::clone(&watching);
                     app.animate(move |cx, _since| {
-                        with_board(&board, |board| {
+                        with_board(&board, |mut board| {
                             let app = cx.app();
                             board.fit(app);
                             board.pulse(app);
