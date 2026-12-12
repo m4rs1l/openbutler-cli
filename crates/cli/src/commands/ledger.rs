@@ -78,7 +78,6 @@ async fn prune(
         ],
     )
     .await?;
-    let lines: Vec<crate::ui::ScreenLine> =
-        serde_json::from_value(result["lines"].clone()).unwrap_or_default();
+    let lines = crate::commands::rpc::screen_lines("ledger.prune", &result).unwrap_or_default();
     Ok(crate::ui::screen(&lines))
 }

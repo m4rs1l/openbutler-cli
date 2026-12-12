@@ -91,11 +91,7 @@ pub async fn run_with(
                 vec![("provider", json!(provider)), ("keys", json!(keys))],
             )
             .await?;
-            let lines: Vec<crate::ui::ScreenLine> = serde_json::from_value(result["lines"].clone())
-                .map_err(|source| CliError::Decode {
-                    action: "keys add",
-                    source,
-                })?;
+            let lines = crate::commands::rpc::screen_lines("keys add", &result)?;
             Ok(ui::screen(&lines))
         }
         KeysRequest::Remove { provider } => {
@@ -135,11 +131,7 @@ pub async fn run_with(
                 vec![("provider", json!(provider))],
             )
             .await?;
-            let lines: Vec<crate::ui::ScreenLine> = serde_json::from_value(result["lines"].clone())
-                .map_err(|source| CliError::Decode {
-                    action: "keys remove",
-                    source,
-                })?;
+            let lines = crate::commands::rpc::screen_lines("keys remove", &result)?;
             Ok(ui::screen(&lines))
         }
     }
@@ -153,9 +145,5 @@ async fn list(data_dir: &Path) -> Result<String, CliError> {
 
 /// One `keys.list` round trip.
 async fn listing(data_dir: &Path) -> Result<Listing, CliError> {
-    let result = super::ask(data_dir, "keys.list").await?;
-    serde_json::from_value::<Listing>(result).map_err(|source| CliError::Decode {
-        action: "keys list",
-        source,
-    })
+    crate::commands::rpc::ask_typed(data_dir, "keys.list", "keys list", Vec::new()).await
 }

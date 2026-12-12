@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use openbutler_protocol::{DaemonRequest, DaemonResponse};
+use openbutler_protocol::{DaemonRequest, DaemonResponse, ScreenLine};
 use serde_json::{Value, json};
 
 use crate::CliError;
@@ -56,6 +56,31 @@ pub(crate) fn query_fields(
         fields.push(("order", json!("oldest")));
     }
     fields
+}
+
+/// One stateless action, opened through the session gate and
+/// decoded into the caller's answer type in one place.
+pub(crate) async fn ask_typed<T: serde::de::DeserializeOwned>(
+    data_dir: &std::path::Path,
+    action: &str,
+    label: &'static str,
+    fields: Vec<(&str, Value)>,
+) -> Result<T, CliError> {
+    let mut client = crate::commands::session::open(data_dir).await?;
+    let result = call_request(&mut client, shaped(action, fields)).await?;
+    serde_json::from_value(result).map_err(|source| CliError::Decode {
+        action: label,
+        source,
+    })
+}
+
+/// The host's finished lines out of an answer, decoded in one place.
+pub(crate) fn screen_lines(
+    action: &'static str,
+    result: &Value,
+) -> Result<Vec<ScreenLine>, CliError> {
+    serde_json::from_value(result["lines"].clone())
+        .map_err(|source| CliError::Decode { action, source })
 }
 
 /// Sends one stateless action and returns the daemon's `result` payload.

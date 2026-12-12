@@ -54,12 +54,9 @@ pub async fn run(
 
 /// Fetches `session.list` and prints the host's screen.
 async fn list(data_dir: &Path) -> Result<String, CliError> {
-    let result = super::ask(data_dir, "session.list").await?;
     let answer: SessionListAnswer =
-        serde_json::from_value(result).map_err(|source| CliError::Decode {
-            action: "session.list",
-            source,
-        })?;
+        crate::commands::rpc::ask_typed(data_dir, "session.list", "session.list", Vec::new())
+            .await?;
     Ok(crate::ui::screen(&answer.lines))
 }
 
@@ -98,9 +95,10 @@ async fn search(
             source,
         })?;
     if options.raw {
-        return serde_json::to_string_pretty(&answer).map_err(|source| CliError::Decode {
-            action: "session.search",
-            source,
+        return serde_json::to_string_pretty(&answer).map_err(|source| {
+            CliError::Answer(format!(
+                "The session.search answer could not be encoded: {source}"
+            ))
         });
     }
     Ok(crate::ui::screen(&answer.lines))

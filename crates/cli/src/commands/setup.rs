@@ -43,6 +43,7 @@ pub async fn run(data_dir: &Path) -> Result<(), CliError> {
     let mut term = StdTerm;
     let reviewer = DaemonReviewer {
         data_dir: data_dir.to_path_buf(),
+        dead: std::cell::RefCell::new(None),
     };
     match walk(&mut term, data_dir, &reviewer).await? {
         Outcome::Discard => Ok(()),
@@ -142,11 +143,30 @@ pub trait Reviewer {
 pub struct DaemonReviewer {
     /// The daemon's data directory, for the endpoint lookup.
     pub data_dir: std::path::PathBuf,
+    /// The first open failure's message, cached: the wizard swallows
+    /// catalog errors (paths/providers/models fall back), so a dead
+    /// session must not re-prompt for a password on every method.
+    dead: std::cell::RefCell<Option<String>>,
+}
+
+impl DaemonReviewer {
+    async fn client(&self) -> Result<openbutler_client::Client, CliError> {
+        if let Some(message) = self.dead.borrow().clone() {
+            return Err(CliError::Answer(message));
+        }
+        match crate::commands::session::open(&self.data_dir).await {
+            Ok(client) => Ok(client),
+            Err(error) => {
+                *self.dead.borrow_mut() = Some(error.to_string());
+                Err(error)
+            }
+        }
+    }
 }
 
 impl Reviewer for DaemonReviewer {
     async fn review(&self, payload: &Value) -> Result<Vec<ScreenLine>, CliError> {
-        let mut client = crate::commands::session::open(&self.data_dir).await?;
+        let mut client = self.client().await?;
         let request = crate::commands::rpc::shaped_object("settings.setup.review", payload);
         let result = crate::commands::rpc::call_request(&mut client, request).await?;
         let lines = result
@@ -166,7 +186,7 @@ impl Reviewer for DaemonReviewer {
     }
 
     async fn paths(&self) -> Result<(String, String), CliError> {
-        let mut client = crate::commands::session::open(&self.data_dir).await?;
+        let mut client = self.client().await?;
         let request = crate::commands::rpc::shaped("about.report", Vec::new());
         let result = crate::commands::rpc::call_request(&mut client, request).await?;
         let settings = result
@@ -182,7 +202,7 @@ impl Reviewer for DaemonReviewer {
     }
 
     async fn providers(&self) -> Result<Vec<ProviderRow>, CliError> {
-        let mut client = crate::commands::session::open(&self.data_dir).await?;
+        let mut client = self.client().await?;
         // The first ask starts the host's download and answers "not loaded";
         // the picker waits for it instead of making the user run setup twice.
         let mut result = Value::Null;
@@ -222,7 +242,7 @@ impl Reviewer for DaemonReviewer {
     }
 
     async fn models(&self, provider: &str) -> Result<Vec<ModelRow>, CliError> {
-        let mut client = crate::commands::session::open(&self.data_dir).await?;
+        let mut client = self.client().await?;
         let request =
             crate::commands::rpc::shaped("catalog.listModels", vec![("provider", json!(provider))]);
         let result = crate::commands::rpc::call_request(&mut client, request).await?;

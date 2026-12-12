@@ -14,7 +14,6 @@
 
 use std::path::Path;
 
-use openbutler_protocol::ScreenLine;
 use serde_json::Value;
 
 use crate::BackupCommand;
@@ -88,13 +87,7 @@ async fn print_lines(
 ) -> Result<String, CliError> {
     let mut client = crate::commands::session::connect_for(data_dir, action, ensure).await?;
     let result = call_fields(&mut client, action, fields).await?;
-    let lines: Vec<ScreenLine> = result
-        .get("lines")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|source| CliError::Decode { action, source })?
-        .unwrap_or_default();
+    let lines = crate::commands::rpc::screen_lines(action, &result).unwrap_or_default();
     Ok(ui::screen(&lines))
 }
 
@@ -119,15 +112,6 @@ async fn create(
             CliError::Answer(format!("The backup report could not be encoded: {error}"))
         });
     }
-    let lines: Vec<ScreenLine> = result
-        .get("lines")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|source| CliError::Decode {
-            action: "admin.backup",
-            source,
-        })?
-        .unwrap_or_default();
+    let lines = crate::commands::rpc::screen_lines("admin.backup", &result).unwrap_or_default();
     Ok(ui::screen(&lines))
 }

@@ -336,17 +336,51 @@ mod tests {
         };
         openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
-        let error = match connect_for(&dir, "daemon.enable", &NoopEnsure).await {
-            Ok(_) => panic!("a local verb cannot run against a registered host"),
+        for action in ["daemon.enable", "sessions.prune"] {
+            let error = match connect_for(&dir, action, &NoopEnsure).await {
+                Ok(_) => panic!("a local verb cannot run against a registered host"),
+                Err(error) => error,
+            };
+            match &error {
+                CliError::Answer(message) => assert!(
+                    message.contains("Drop the registration"),
+                    "the registration refusal: {message}"
+                ),
+                other => panic!("expected the registration refusal, got {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Records how often the bring-up port fired.
+    struct RecordingEnsure(std::cell::Cell<usize>);
+
+    impl EnsureDaemon for RecordingEnsure {
+        fn ensure<'a>(
+            &'a self,
+            _data_dir: &'a Path,
+        ) -> Pin<Box<dyn Future<Output = Result<(), CliError>> + Send + 'a>> {
+            self.0.set(self.0.get() + 1);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// With nothing registered and no host answering, the gate brings
+    /// this machine's host up exactly once before the reconnect -
+    /// the ensure port is the only start path.
+    #[tokio::test]
+    async fn an_unregistered_down_host_is_brought_up_once() {
+        let dir = temp_dir("start");
+        let ensure = RecordingEnsure(std::cell::Cell::new(0));
+        let error = match connect_for(&dir, "usage.report", &ensure).await {
+            Ok(_) => panic!("no host answers in this fixture"),
             Err(error) => error,
         };
-        match &error {
-            CliError::Answer(message) => assert!(
-                message.contains("Drop the registration"),
-                "the registration refusal: {message}"
-            ),
-            other => panic!("expected the registration refusal, got {other:?}"),
-        }
+        assert_eq!(ensure.0.get(), 1, "the bring-up is attempted exactly once");
+        assert!(
+            matches!(error, CliError::Client(_)),
+            "the reconnect still reports the dead host: {error:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

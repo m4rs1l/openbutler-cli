@@ -57,9 +57,8 @@ pub async fn run(
             "summary": report.summary,
             "days": report.days,
         });
-        return serde_json::to_string_pretty(&envelope).map_err(|source| CliError::Decode {
-            action: "usage report",
-            source,
+        return serde_json::to_string_pretty(&envelope).map_err(|source| {
+            CliError::Answer(format!("The usage report could not be encoded: {source}"))
         });
     }
     Ok(report.lines.join("\n"))
