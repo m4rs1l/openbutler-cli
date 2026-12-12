@@ -14,10 +14,11 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The parsed `openbutler audit` arguments.
 pub struct Args {
@@ -39,8 +40,12 @@ pub struct Args {
 }
 
 /// Runs one chain query and prints the host's records as JSONL.
-pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "audit.query").await?;
+pub async fn run(
+    data_dir: &Path,
+    args: Args,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut client = crate::commands::session::connect_for(data_dir, "audit.query", ensure).await?;
     let fields = query_fields(&args);
     let result = call_fields(&mut client, "audit.query", fields).await?;
     let records = result
@@ -63,27 +68,23 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
 /// The query payload: `limit` always, every filter that was set, and the
 /// order only when it differs from the host's newest-first default.
 fn query_fields(args: &Args) -> Vec<(&'static str, Value)> {
-    let mut fields: Vec<(&'static str, Value)> = vec![("limit", json!(args.limit))];
-    for (name, value) in [
-        ("event", &args.action),
-        ("actor", &args.actor),
-        ("result", &args.result),
-        ("since", &args.since),
-        ("until", &args.until),
-    ] {
-        if let Some(text) = value {
-            fields.push((name, json!(text)));
-        }
-    }
-    if args.oldest {
-        fields.push(("order", json!("oldest")));
-    }
-    fields
+    crate::commands::rpc::query_fields(
+        args.limit,
+        &[
+            ("event", &args.action),
+            ("actor", &args.actor),
+            ("result", &args.result),
+            ("since", &args.since),
+            ("until", &args.until),
+        ],
+        args.oldest,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn args() -> Args {
         Args {

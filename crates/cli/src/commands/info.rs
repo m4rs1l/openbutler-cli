@@ -28,11 +28,12 @@ use crate::CliError;
 /// this client carries and the actions it knows ride along, so the host
 /// can compute the skew line and the compatibility advice itself.
 pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
-    let mut client = match crate::commands::signin::open(data_dir).await {
+    let mut client = match crate::commands::session::open(data_dir).await {
         Ok(client) => client,
         Err(error) => return stopped_screen(error, json),
     };
     let result = super::call_request(&mut client, super::status_request("status")).await?;
+    crate::visibility::persist(data_dir, &result);
     if json {
         return Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()));
     }
@@ -47,7 +48,7 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<String, CliError> {
     // with its own catalog and composes the line).
     let about = super::call_request(
         &mut client,
-        openbutler_protocol::DaemonRequest::new("catalog-refresh", "about.report"),
+        crate::commands::rpc::shaped("about.report", Vec::new()),
     )
     .await;
     if let Ok(about) = about {

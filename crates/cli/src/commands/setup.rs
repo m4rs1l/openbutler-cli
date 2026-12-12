@@ -25,11 +25,10 @@
 use std::io::IsTerminal;
 use std::path::Path;
 
-use openbutler_protocol::{DaemonRequest, DaemonResponse, ScreenLine};
+use openbutler_protocol::ScreenLine;
 use serde_json::{Value, json};
 
 use crate::CliError;
-use crate::client::Client;
 
 // The shared terminal seam lives in `terminal` now (setup/keys/mcp all
 // drive it); re-exported here so existing paths keep working.
@@ -44,6 +43,7 @@ pub async fn run(data_dir: &Path) -> Result<(), CliError> {
     let mut term = StdTerm;
     let reviewer = DaemonReviewer {
         data_dir: data_dir.to_path_buf(),
+        dead: std::cell::RefCell::new(None),
     };
     match walk(&mut term, data_dir, &reviewer).await? {
         Outcome::Discard => Ok(()),
@@ -70,25 +70,16 @@ fn require_terminal(is_tty: bool) -> Result<(), CliError> {
 /// Sends the collected answers as one `settings.setup` call and returns
 /// the settings file path the daemon reports.
 pub async fn save(data_dir: &Path, payload: Value) -> Result<String, CliError> {
-    let mut client = Client::connect(data_dir).await?;
-    let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "settings.setup");
-    if let Value::Object(fields) = payload {
-        for (key, value) in fields {
-            request.payload.insert(key, value);
-        }
-    }
-    match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => result
-            .get("settingsFile")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                CliError::Answer(
-                    "the daemon answered settings.setup without a settingsFile".to_owned(),
-                )
-            }),
-        DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
-    }
+    let mut client = crate::commands::session::open(data_dir).await?;
+    let request = crate::commands::rpc::shaped_object("settings.setup", &payload);
+    let result = crate::commands::rpc::call_request(&mut client, request).await?;
+    result
+        .get("settingsFile")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            CliError::Answer("the daemon answered settings.setup without a settingsFile".to_owned())
+        })
 }
 
 /// One provider row from the host's catalog.
@@ -152,71 +143,72 @@ pub trait Reviewer {
 pub struct DaemonReviewer {
     /// The daemon's data directory, for the endpoint lookup.
     pub data_dir: std::path::PathBuf,
+    /// The first open failure's message, cached: the wizard swallows
+    /// catalog errors (paths/providers/models fall back), so a dead
+    /// session must not re-prompt for a password on every method.
+    dead: std::cell::RefCell<Option<String>>,
+}
+
+impl DaemonReviewer {
+    async fn client(&self) -> Result<openbutler_client::Client, CliError> {
+        if let Some(message) = self.dead.borrow().clone() {
+            return Err(CliError::Answer(message));
+        }
+        match crate::commands::session::open(&self.data_dir).await {
+            Ok(client) => Ok(client),
+            Err(error) => {
+                *self.dead.borrow_mut() = Some(error.to_string());
+                Err(error)
+            }
+        }
+    }
 }
 
 impl Reviewer for DaemonReviewer {
     async fn review(&self, payload: &Value) -> Result<Vec<ScreenLine>, CliError> {
-        let mut client = Client::connect(&self.data_dir).await?;
-        let mut request =
-            DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "settings.setup.review");
-        if let Value::Object(fields) = payload {
-            for (key, value) in fields {
-                request.payload.insert(key.clone(), value.clone());
-            }
-        }
-        match client.call(&request).await? {
-            DaemonResponse::Success { result, .. } => {
-                let lines = result
-                    .get("lines")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .ok_or_else(|| {
-                        CliError::Answer(
-                            "the daemon answered settings.setup.review without lines".to_owned(),
-                        )
-                    })?;
-                serde_json::from_value(Value::Array(lines)).map_err(|error| {
-                    CliError::Answer(format!(
-                        "the daemon answered settings.setup.review with unreadable lines: {error}"
-                    ))
-                })
-            }
-            DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
-        }
+        let mut client = self.client().await?;
+        let request = crate::commands::rpc::shaped_object("settings.setup.review", payload);
+        let result = crate::commands::rpc::call_request(&mut client, request).await?;
+        let lines = result
+            .get("lines")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                CliError::Answer(
+                    "the daemon answered settings.setup.review without lines".to_owned(),
+                )
+            })?;
+        serde_json::from_value(Value::Array(lines)).map_err(|error| {
+            CliError::Answer(format!(
+                "the daemon answered settings.setup.review with unreadable lines: {error}"
+            ))
+        })
     }
 
     async fn paths(&self) -> Result<(String, String), CliError> {
-        let mut client = Client::connect(&self.data_dir).await?;
-        let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "about.report");
-        match client.call(&request).await? {
-            DaemonResponse::Success { result, .. } => {
-                let settings = result
-                    .get("settingsPath")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let data = std::path::Path::new(&settings)
-                    .parent()
-                    .map(|parent| parent.display().to_string())
-                    .unwrap_or_default();
-                Ok((data, settings))
-            }
-            DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
-        }
+        let mut client = self.client().await?;
+        let request = crate::commands::rpc::shaped("about.report", Vec::new());
+        let result = crate::commands::rpc::call_request(&mut client, request).await?;
+        let settings = result
+            .get("settingsPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let data = std::path::Path::new(&settings)
+            .parent()
+            .map(|parent| parent.display().to_string())
+            .unwrap_or_default();
+        Ok((data, settings))
     }
 
     async fn providers(&self) -> Result<Vec<ProviderRow>, CliError> {
-        let mut client = Client::connect(&self.data_dir).await?;
+        let mut client = self.client().await?;
         // The first ask starts the host's download and answers "not loaded";
         // the picker waits for it instead of making the user run setup twice.
         let mut result = Value::Null;
         for attempt in 0..20 {
-            let request =
-                DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "catalog.listProviders");
-            result = match client.call(&request).await? {
-                DaemonResponse::Success { result, .. } => result,
-                DaemonResponse::Failure { error, .. } => return Err(CliError::Answer(error)),
-            };
+            let request = crate::commands::rpc::shaped("catalog.listProviders", Vec::new());
+            result = crate::commands::rpc::call_request(&mut client, request).await?;
             if result.get("loaded").and_then(Value::as_bool) == Some(true) {
                 break;
             }
@@ -250,16 +242,10 @@ impl Reviewer for DaemonReviewer {
     }
 
     async fn models(&self, provider: &str) -> Result<Vec<ModelRow>, CliError> {
-        let mut client = Client::connect(&self.data_dir).await?;
-        let mut request =
-            DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "catalog.listModels");
-        request
-            .payload
-            .insert("provider".to_owned(), json!(provider));
-        let result = match client.call(&request).await? {
-            DaemonResponse::Success { result, .. } => result,
-            DaemonResponse::Failure { error, .. } => return Err(CliError::Answer(error)),
-        };
+        let mut client = self.client().await?;
+        let request =
+            crate::commands::rpc::shaped("catalog.listModels", vec![("provider", json!(provider))]);
+        let result = crate::commands::rpc::call_request(&mut client, request).await?;
         let mut rows = Vec::new();
         for row in result
             .get("models")

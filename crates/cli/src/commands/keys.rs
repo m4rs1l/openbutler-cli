@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 use crate::commands::terminal::{StdTerm, Term, ask_keys, confirm};
 use crate::ui;
 
@@ -51,7 +52,11 @@ pub enum KeysRequest {
 }
 
 /// Runs the command on the real terminal; the write actions demand a TTY.
-pub async fn run(data_dir: &Path, request: KeysRequest) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    request: KeysRequest,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     if let KeysRequest::Add { .. } | KeysRequest::Remove { .. } = &request {
         let action = if matches!(request, KeysRequest::Add { .. }) {
             "add"
@@ -62,7 +67,7 @@ pub async fn run(data_dir: &Path, request: KeysRequest) -> Result<String, CliErr
             return Err(CliError::Answer(guard(action)));
         }
     }
-    run_with(&mut StdTerm, data_dir, request).await
+    run_with(&mut StdTerm, data_dir, request, ensure).await
 }
 
 /// The testable half: a scripted terminal drives the prompts.
@@ -70,6 +75,7 @@ pub async fn run_with(
     term: &mut dyn Term,
     data_dir: &Path,
     request: KeysRequest,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     match request {
         KeysRequest::List => list(data_dir).await,
@@ -77,24 +83,22 @@ pub async fn run_with(
             let Some(keys) = ask_keys(term, &provider) else {
                 return Ok(ui::info("Nothing added."));
             };
-            let mut client = crate::client::Client::connect(data_dir).await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "keys.add", ensure).await?;
             let result = call_fields(
                 &mut client,
                 "keys.add",
                 vec![("provider", json!(provider)), ("keys", json!(keys))],
             )
             .await?;
-            let lines: Vec<crate::ui::ScreenLine> = serde_json::from_value(result["lines"].clone())
-                .map_err(|source| CliError::Decode {
-                    action: "keys add",
-                    source,
-                })?;
+            let lines = crate::commands::rpc::screen_lines("keys add", &result)?;
             Ok(ui::screen(&lines))
         }
         KeysRequest::Remove { provider } => {
             // One connection for both the count and the write: the view is
             // consistent and the fake daemon serves one client.
-            let mut client = crate::client::Client::connect(data_dir).await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "keys.remove", ensure).await?;
             let listing_result = call_fields(&mut client, "keys.list", Vec::new()).await?;
             let listing: Listing =
                 serde_json::from_value(listing_result).map_err(|source| CliError::Decode {
@@ -127,11 +131,7 @@ pub async fn run_with(
                 vec![("provider", json!(provider))],
             )
             .await?;
-            let lines: Vec<crate::ui::ScreenLine> = serde_json::from_value(result["lines"].clone())
-                .map_err(|source| CliError::Decode {
-                    action: "keys remove",
-                    source,
-                })?;
+            let lines = crate::commands::rpc::screen_lines("keys remove", &result)?;
             Ok(ui::screen(&lines))
         }
     }
@@ -145,9 +145,5 @@ async fn list(data_dir: &Path) -> Result<String, CliError> {
 
 /// One `keys.list` round trip.
 async fn listing(data_dir: &Path) -> Result<Listing, CliError> {
-    let result = super::ask(data_dir, "keys.list").await?;
-    serde_json::from_value::<Listing>(result).map_err(|source| CliError::Decode {
-        action: "keys list",
-        source,
-    })
+    crate::commands::rpc::ask_typed(data_dir, "keys.list", "keys list", Vec::new()).await
 }

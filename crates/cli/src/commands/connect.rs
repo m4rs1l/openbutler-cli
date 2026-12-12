@@ -19,12 +19,12 @@
 use std::path::Path;
 
 use openbutler_client::ClientError;
+use openbutler_protocol::BackendTarget;
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::{AccountFile, BackendTarget};
 
-use crate::client::{Client, format_address, parse_address};
-use crate::remote::{self, StoredSession};
 use crate::{CliError, ui};
+use openbutler_client::remote;
+use openbutler_client::{Client, format_address, parse_address};
 
 pub use super::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
 pub(crate) use super::prompt::stamp;
@@ -146,21 +146,16 @@ pub async fn run_with_source(
 
     let mut client = Client::dial_remote(&address, data_dir).await?;
     let issued: LoginSuccess = client.login(&username, &password, &device).await?;
-    remote::save_session(
-        data_dir,
-        &StoredSession {
-            session_id: issued.device_id,
-            token: issued.token,
-            expires_at: issued.expires_at,
-        },
-    )
-    .map_err(CliError::Backend)?;
-    remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
-        .map_err(CliError::Backend)?;
+    crate::commands::session::store_issued(data_dir, &username, &issued)?;
 
     // The host's own identity line: the connection just signed in, so
     // whoami states it - composed by the host, never recomposed here.
-    super::whoami_line(&mut client).await
+    // The executor ensure appends its own sentence, like login.
+    let line = super::whoami_line(&mut client).await?;
+    Ok(format!(
+        "{line}\n{}",
+        super::login::ensure_executor_started(data_dir).await
+    ))
 }
 
 /// The client's own name for itself, sent as the `device` label. It is a

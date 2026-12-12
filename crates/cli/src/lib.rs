@@ -6,11 +6,10 @@
 
 //! the daemon through the same code these commands do, and neither crate owns the
 // other.
-pub use openbutler_client as client;
-pub use openbutler_client::remote;
 pub mod catalog;
 pub mod commands;
 pub mod data_dir;
+pub mod machine_id;
 pub mod settings;
 pub mod ui;
 pub mod uninstall;
@@ -22,6 +21,7 @@ pub mod visibility;
 pub mod backend;
 
 use commands::run;
+use commands::session::EnsureDaemon;
 #[cfg(feature = "tui")]
 use std::io::IsTerminal;
 use std::io::Write;
@@ -548,6 +548,12 @@ pub enum ExecutorCommand {
     Status,
     /// Signal the executor service to stop.
     Stop,
+    /// Register the executor to start at sign-in on this machine.
+    Enable,
+    /// Unregister the executor's sign-in entry on this machine.
+    Disable,
+    /// Update the executor binary in place (checksum-verified).
+    Update,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -588,17 +594,45 @@ pub enum DaemonCommand {
     Update,
 }
 
+/// The composition root's host bringer: the session gate's
+/// `EnsureDaemon` port, wired to the daemon lifecycle's own start.
+struct DaemonStarter;
+
+impl EnsureDaemon for DaemonStarter {
+    fn ensure<'a>(
+        &'a self,
+        data_dir: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), CliError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            commands::daemon::start(data_dir, None, false)
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
 /// Runs one command and returns its rendered stdout text.
 ///
 /// The data directory is a parameter (not a hidden env read) so tests can
 /// point the same code at a fixture endpoint; `main` passes the real one.
 pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<String, CliError> {
+    execute_with(command, data_dir, &DaemonStarter).await
+}
+
+/// [`execute`] with the host-bring-up port named: `main` passes the
+/// daemon lifecycle starter, tests pass a stub that never spawns.
+pub(crate) async fn execute_with(
+    command: Command,
+    data_dir: &std::path::Path,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match command {
         Command::Info { json } => commands::info::run(data_dir, json).await,
-        Command::Whoami { full } => commands::whoami::run(data_dir, full).await,
-        Command::Sessions { command } => commands::sessions::run(data_dir, command).await,
-        Command::Events { command } => commands::ledger::events(data_dir, command).await,
-        Command::Actions { command } => commands::ledger::actions(data_dir, command).await,
+        Command::Whoami { full } => commands::whoami::run(data_dir, full, ensure).await,
+        Command::Sessions { command } => commands::sessions::run(data_dir, command, ensure).await,
+        Command::Events { command } => commands::ledger::events(data_dir, command, ensure).await,
+        Command::Actions { command } => commands::ledger::actions(data_dir, command, ensure).await,
         Command::Daemon { command } => match command.unwrap_or(DaemonCommand::Status) {
             DaemonCommand::Status => commands::daemon::status(data_dir).await,
             DaemonCommand::Stop => commands::daemon::stop(data_dir).await,
@@ -611,16 +645,19 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             DaemonCommand::Start { listen, no_listen } => {
                 commands::daemon::start(data_dir, listen, no_listen).await
             }
-            DaemonCommand::Enable => commands::daemon::enable(data_dir).await,
+            DaemonCommand::Enable => commands::daemon::enable(data_dir, ensure).await,
             DaemonCommand::Uninstall { purge } => {
                 commands::daemon::uninstall(data_dir, purge).await
             }
-            DaemonCommand::Update => commands::daemon::update(data_dir).await,
+            DaemonCommand::Update => commands::daemon::update(data_dir, ensure).await,
         },
         Command::Executor { command } => match command.unwrap_or(ExecutorCommand::Status) {
             ExecutorCommand::Start => commands::executor::start(data_dir).await,
             ExecutorCommand::Status => commands::executor::status(data_dir).await,
             ExecutorCommand::Stop => commands::executor::stop(data_dir).await,
+            ExecutorCommand::Enable => commands::executor::enable(data_dir).await,
+            ExecutorCommand::Disable => commands::executor::disable(data_dir).await,
+            ExecutorCommand::Update => commands::executor::update(data_dir).await,
         },
         Command::Stop => commands::daemon::stop(data_dir).await,
         Command::Uninstall {
@@ -638,12 +675,12 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             )
             .await
         }
-        Command::Approve { index } => commands::approve::run(data_dir, index).await,
+        Command::Approve { index } => commands::approve::run(data_dir, index, ensure).await,
         Command::ListModels {
             provider,
             filter,
             limit,
-        } => commands::models::list(data_dir, provider, filter, limit).await,
+        } => commands::models::list(data_dir, provider, filter, limit, ensure).await,
         Command::Restart => commands::daemon::restart(data_dir).await,
         Command::Log {
             set_level,
@@ -673,6 +710,8 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     follow,
                     oldest,
                 },
+                ensure,
+                &mut std::io::stdout(),
             )
             .await
         }
@@ -696,6 +735,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     limit,
                     oldest,
                 },
+                ensure,
             )
             .await
         }
@@ -720,6 +760,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     kind,
                     json,
                 },
+                ensure,
             )
             .await
         }
@@ -751,6 +792,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     action,
                     password_stdin,
                 },
+                ensure,
             )
             .await
         }
@@ -759,13 +801,13 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             session,
             model,
             json,
-        } => commands::usage::run(data_dir, days, session, model, json).await,
+        } => commands::usage::run(data_dir, days, session, model, json, ensure).await,
         // The wizard writes to the real terminal as it goes; through this
         // buffered path the guard fires first, so a non-terminal caller
         // gets the refusal sentence and no prompts.
         Command::Setup => commands::setup::run(data_dir).await.map(|()| String::new()),
 
-        Command::Mcp { action } => commands::mcp::run(data_dir, action).await,
+        Command::Mcp { action } => commands::mcp::run(data_dir, action, ensure).await,
         Command::Config { command } => match command {
             Some(ConfigCommand::Update { state }) => {
                 commands::config::set_update(data_dir, matches!(state, OnOff::On)).await
@@ -773,9 +815,11 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
             None => commands::config::run(data_dir).await,
         },
         Command::About => commands::about::run(data_dir).await,
-        Command::Backup { command, json } => commands::backup::run(data_dir, json, command).await,
+        Command::Backup { command, json } => {
+            commands::backup::run(data_dir, json, command, ensure).await
+        }
 
-        Command::Skills => commands::skills::run(data_dir).await,
+        Command::Skills => commands::skills::run(data_dir, ensure).await,
         Command::Keys { command } => {
             let request = match command {
                 None | Some(KeysCommand::List) => commands::keys::KeysRequest::List,
@@ -786,7 +830,7 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                     commands::keys::KeysRequest::Remove { provider }
                 }
             };
-            commands::keys::run(data_dir, request).await
+            commands::keys::run(data_dir, request, ensure).await
         }
         Command::Permissions {
             mode,
@@ -800,10 +844,11 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
                 review_timeout,
                 approval_timeout,
                 review_model,
+                ensure,
             )
             .await
         }
-        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op).await,
+        Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op, ensure).await,
         Command::Connect {
             target,
             username,
@@ -826,8 +871,8 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
         } => commands::login::run(data_dir, username, password_stdin).await,
         Command::Logout { forget } => commands::logout::run(data_dir, forget).await,
         Command::Device { command } => match command {
-            DeviceCommand::List => commands::device::list(data_dir).await,
-            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id).await,
+            DeviceCommand::List => commands::device::list(data_dir, ensure).await,
+            DeviceCommand::Revoke { id } => commands::device::revoke(data_dir, &id, ensure).await,
         },
         // The buffered path (tests and callers without a terminal); the
         // binary streams a run straight to the real stdio.
@@ -850,7 +895,7 @@ pub enum CliError {
     /// The daemon did not answer (not running, wrong data dir, or a wire
     /// fault on the way).
     #[error("{0}")]
-    Client(#[from] client::ClientError),
+    Client(#[from] openbutler_client::ClientError),
     /// The daemon refused or the payload did not fit its contract.
     #[error("{0}")]
     Answer(String),
@@ -883,11 +928,12 @@ pub enum CliError {
 /// Parses real arguments, runs one command, prints, and picks the exit code:
 /// 0 success, 1 command/daemon failure, 2 usage (clap's own exit).
 pub fn main_entry() -> std::process::ExitCode {
+    let data_dir = data_dir::data_dir();
     // Help is the visibility surface: one tree (cached keys hide their
     // rows) parses every argument and renders both help paths, so a
     // member's `--help` never lists what its keys do not cover.
     let matches = {
-        let tree = visibility::tree(&data_dir::data_dir());
+        let tree = visibility::tree(&data_dir);
         match tree.try_get_matches_from(std::env::args_os()) {
             Ok(matches) => matches,
             Err(error)
@@ -924,11 +970,11 @@ pub fn main_entry() -> std::process::ExitCode {
         // build, and every pipe, prints usage and stops.
         #[cfg(feature = "tui")]
         if std::io::stdout().is_terminal() {
-            return run_surface();
+            return run_surface(&data_dir);
         }
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
-        let mut tree = visibility::tree(&data_dir::data_dir());
+        let mut tree = visibility::tree(&data_dir);
         let _ = tree.write_long_help(&mut help);
         let _ = std::io::stdout().write_all(&help);
         let _ = std::io::stdout().write_all(b"\n");
@@ -950,37 +996,28 @@ pub fn main_entry() -> std::process::ExitCode {
             Command::Run { request } => {
                 let mut out = std::io::stdout();
                 let mut err = std::io::stderr();
-                run::run(
-                    &data_dir::data_dir(),
-                    run::RunOptions::new(request),
-                    &mut out,
-                    &mut err,
-                )
-                .await
-                .map(|()| 0)
+                run::run(&data_dir, run::RunOptions::new(request), &mut out, &mut err)
+                    .await
+                    .map(|()| 0)
             }
             // The foreground host owns this process's exit status.
             Command::Daemon {
                 command: Some(DaemonCommand::Run { listen, no_listen }),
-            } => commands::daemon::run_foreground(&data_dir::data_dir(), listen, no_listen).await,
+            } => commands::daemon::run_foreground(&data_dir, listen, no_listen).await,
             // The wizard prompts on the real stdio itself; it must not be
             // wrapped in the buffered `println!` path.
-            Command::Setup => commands::setup::run(&data_dir::data_dir())
-                .await
-                .map(|()| 0),
+            Command::Setup => commands::setup::run(&data_dir).await.map(|()| 0),
             // The manager prompts on the real stdio itself.
-            Command::Mcp { action } => {
-                commands::mcp::run(&data_dir::data_dir(), action)
-                    .await
-                    .map(|text| {
-                        if !text.is_empty() {
-                            println!("{text}");
-                        }
-                        0
-                    })
-            }
+            Command::Mcp { action } => commands::mcp::run(&data_dir, action, &DaemonStarter)
+                .await
+                .map(|text| {
+                    if !text.is_empty() {
+                        println!("{text}");
+                    }
+                    0
+                }),
             other => {
-                let text = execute(other, &data_dir::data_dir()).await?;
+                let text = execute(other, &data_dir).await?;
                 println!("{text}");
                 Ok(0)
             }
@@ -1003,10 +1040,10 @@ pub fn main_entry() -> std::process::ExitCode {
 /// to say, so the refusal is one line on stderr and a non-zero exit, exactly
 /// like every other command that cannot reach its daemon.
 #[cfg(feature = "tui")]
-fn run_surface() -> std::process::ExitCode {
-    let data_dir = data_dir::data_dir();
-    let session = match openbutler_tui::session::Session::open(move || async move {
-        backend::ClientBackend::connect(&data_dir).await
+fn run_surface(data_dir: &std::path::Path) -> std::process::ExitCode {
+    let session = match openbutler_tui::session::Session::open({
+        let data_dir = data_dir.to_path_buf();
+        move || async move { backend::ClientBackend::connect(&data_dir).await }
     }) {
         Ok(session) => session,
         Err(error) => {

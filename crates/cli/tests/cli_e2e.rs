@@ -10,8 +10,9 @@ use std::sync::atomic::Ordering;
 
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute, remote,
+    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute,
 };
+use openbutler_client::remote;
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
     MAX_DAEMON_FRAME_BYTES,
@@ -627,12 +628,12 @@ async fn a_registered_host_that_is_down_is_a_calm_state_line() {
         "test-device".to_owned(),
         "2026-11-27T09:00:00.000Z".to_owned(),
     );
-    let session = openbutler_cli::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "dev-1".to_owned(),
         token: "obt_test_session".to_owned(),
         expires_at: "2099-01-01T00:00:00.000Z".to_owned(),
     };
-    openbutler_cli::remote::save(&dir, &target, &session).unwrap();
+    openbutler_client::remote::save(&dir, &target, &session).unwrap();
 
     let text = execute(Command::Info { json: false }, &dir).await.unwrap();
     assert!(
@@ -2690,6 +2691,7 @@ async fn keys_add_collects_masked_keys_and_names_the_save() {
         openbutler_cli::commands::keys::KeysRequest::Add {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2725,6 +2727,7 @@ async fn keys_add_with_nothing_typed_says_nothing_added() {
         openbutler_cli::commands::keys::KeysRequest::Add {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2771,6 +2774,7 @@ async fn keys_remove_confirms_then_removes() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2814,6 +2818,7 @@ async fn keys_remove_declined_writes_nothing() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "mock".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .unwrap();
@@ -2844,6 +2849,7 @@ async fn keys_remove_unknown_provider_surfaces_the_daemon_sentence() {
         openbutler_cli::commands::keys::KeysRequest::Remove {
             provider: "nope".to_owned(),
         },
+        &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
     .expect_err("a refusal is an error");
@@ -3150,9 +3156,15 @@ async fn user_add_sends_the_payload_and_prints_only_the_host_line() {
         "correct horse battery".to_owned(),
         "correct horse battery".to_owned(),
     ]);
-    let text = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
-        .await
-        .expect("add succeeds");
+    let text = openbutler_cli::commands::user::add(
+        &dir,
+        "owner",
+        "member",
+        &mut prompt,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect("add succeeds");
     assert_eq!(
         text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
@@ -3172,9 +3184,15 @@ async fn user_add_refuses_a_mismatch_before_anything_is_sent() {
         "correct horse battery".to_owned(),
         "something else".to_owned(),
     ]);
-    let error = openbutler_cli::commands::user::add(&dir, "owner", "member", &mut prompt)
-        .await
-        .expect_err("the two prompts must agree");
+    let error = openbutler_cli::commands::user::add(
+        &dir,
+        "owner",
+        "member",
+        &mut prompt,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect_err("the two prompts must agree");
     assert_eq!(
         error.to_string(),
         openbutler_cli::commands::user::MISMATCH,
@@ -3212,9 +3230,15 @@ async fn user_add_reads_one_line_from_stdin_and_keeps_inner_spaces() {
     });
     let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("  correct horse battery  \r\n");
-    let text = openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
-        .await
-        .expect("add succeeds");
+    let text = openbutler_cli::commands::user::add_from_stdin(
+        &dir,
+        "owner",
+        "member",
+        &mut source,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect("add succeeds");
     assert_eq!(
         text, "Account owner added with the member role.\n",
         "the client prints the host's sentence and adds nothing"
@@ -3231,10 +3255,15 @@ async fn user_add_refuses_empty_stdin_before_anything_is_sent() {
     let responder: Responder = Arc::new(|_request| panic!("nothing must be sent"));
     let _server = serve(&dir, responder);
     let mut source = std::io::Cursor::new("\r\n");
-    let error =
-        openbutler_cli::commands::user::add_from_stdin(&dir, "owner", "member", &mut source)
-            .await
-            .expect_err("an empty line is not a password");
+    let error = openbutler_cli::commands::user::add_from_stdin(
+        &dir,
+        "owner",
+        "member",
+        &mut source,
+        &openbutler_cli::commands::session::NoopEnsure,
+    )
+    .await
+    .expect_err("an empty line is not a password");
     assert_eq!(
         error.to_string(),
         openbutler_cli::commands::user::NO_STDIN_PASSWORD
@@ -3489,12 +3518,12 @@ async fn backup_targets_the_stored_backend() {
     let dir = unique_dir("backup-remote");
     let target =
         openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
-    let session = openbutler_cli::client::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
         expires_at: "2099-01-01T00:00:00Z".to_owned(),
     };
-    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+    openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
     let error = execute(
         Command::Backup {
@@ -3526,12 +3555,12 @@ async fn daemon_update_on_a_down_registered_host_reports_it() {
     let dir = unique_dir("update-down-host");
     let target =
         openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
-    let session = openbutler_cli::client::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
         expires_at: "2099-01-01T00:00:00Z".to_owned(),
     };
-    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+    openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
     let error = execute(
         Command::Daemon {
@@ -4721,7 +4750,7 @@ async fn reauth_without_a_target_signs_in_over_the_pipe() {
     };
 
     let mut prompt = ScriptedPrompt(vec!["the-password".to_owned()]);
-    let mut client = commands::signin::open_with(&dir, &mut prompt)
+    let mut client = commands::session::open_with(&dir, &mut prompt)
         .await
         .expect("the pipe reauth signs in");
     let stored = remote::load_session(&dir)

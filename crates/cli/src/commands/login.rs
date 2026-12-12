@@ -11,14 +11,13 @@
 
 use std::path::Path;
 
-use openbutler_protocol::AccountFile;
 use openbutler_protocol::auth::LoginSuccess;
 
 use crate::CliError;
-use crate::client::Client;
 use crate::commands::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
-use crate::commands::prompt::{SecretPrompt, TerminalPrompt, read_password_line, stamp};
-use crate::remote::{self, StoredSession};
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt, read_password_line};
+use openbutler_client::Client;
+use openbutler_client::remote;
 
 /// Runs `login`: dial the host (registered remote or the local pipe),
 /// authenticate, store the session and the account, and print one line
@@ -42,8 +41,45 @@ pub async fn run(
 
 /// [`run`] with the piped-password source and the prompt handed in, so a
 /// test drives both password paths without the process stdin (the product
-/// passes the real stdin; `connect` follows the same split).
+/// passes the real stdin; `connect` follows the same split). On a
+/// successful sign-in the executor ensure appends its own sentence:
+/// starting the serve is best-effort and never fails the login.
 pub async fn run_with_source(
+    data_dir: &Path,
+    username: Option<String>,
+    password_stdin: bool,
+    source: &mut dyn std::io::BufRead,
+    prompt: &mut dyn SecretPrompt,
+) -> Result<String, CliError> {
+    let line = run_signed_in(data_dir, username, password_stdin, source, prompt).await?;
+    Ok(format!(
+        "{line}\n{}",
+        ensure_executor_started(data_dir).await
+    ))
+}
+
+/// Best-effort executor start after sign-in, as one reported sentence:
+/// a missing binary or a down door is stated, never fatal. An
+/// already-running serve is a success sentence, not a failure.
+pub(crate) async fn ensure_executor_started(data_dir: &Path) -> String {
+    ensure_executor_started_with(data_dir, None).await
+}
+
+async fn ensure_executor_started_with(data_dir: &Path, exe: Option<&Path>) -> String {
+    match super::executor::start_with(data_dir, exe).await {
+        Ok(sentence) => sentence,
+        Err(error) => {
+            let text = error.to_string();
+            if text.contains("Background executor running") {
+                text
+            } else {
+                format!("Executor not started: {text}")
+            }
+        }
+    }
+}
+
+async fn run_signed_in(
     data_dir: &Path,
     username: Option<String>,
     password_stdin: bool,
@@ -103,7 +139,7 @@ pub async fn run_with_source(
         .unwrap_or_else(|| "local".to_owned());
     let mut client = match target.as_ref() {
         Some(target) => {
-            let address = crate::client::format_address(&target.host, target.port);
+            let address = openbutler_client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,
@@ -111,17 +147,7 @@ pub async fn run_with_source(
     let issued: LoginSuccess = client.login(&username, &password, &device).await?;
 
     if target.is_some() {
-        remote::save_session(
-            data_dir,
-            &StoredSession {
-                session_id: issued.device_id,
-                token: issued.token,
-                expires_at: issued.expires_at,
-            },
-        )
-        .map_err(CliError::Backend)?;
-        remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
-            .map_err(CliError::Backend)?;
+        crate::commands::session::store_issued(data_dir, &username, &issued)?;
 
         // The host's own identity line: this connection just became the
         // account, so whoami states it - composed by the host, printed
@@ -132,17 +158,7 @@ pub async fn run_with_source(
     // Local door: the session is this machine's own, but it is still
     // a session - stored so the next command presents it (TTL and
     // all), the same loop a remote sign-in has.
-    remote::save_session(
-        data_dir,
-        &StoredSession {
-            session_id: issued.device_id,
-            token: issued.token,
-            expires_at: issued.expires_at,
-        },
-    )
-    .map_err(CliError::Backend)?;
-    remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
-        .map_err(CliError::Backend)?;
+    crate::commands::session::store_issued(data_dir, &username, &issued)?;
 
     // The host's own identity line: this connection just became the
     // account, so whoami states it - composed by the host, printed
@@ -159,14 +175,14 @@ async fn verify_stored_session(data_dir: &Path, token: &str) -> Result<bool, Cli
     let target = remote::load_target(data_dir).map_err(CliError::Backend)?;
     let mut client = match &target {
         Some(target) => {
-            let address = crate::client::format_address(&target.host, target.port);
+            let address = openbutler_client::format_address(&target.host, target.port);
             Client::dial_remote(&address, data_dir).await?
         }
         None => Client::connect_local(data_dir).await?,
     };
     match client.authenticate(token).await {
         Ok(()) => Ok(true),
-        Err(crate::client::ClientError::Refused(message))
+        Err(openbutler_client::ClientError::Refused(message))
             if message == openbutler_protocol::SESSION_REFUSED =>
         {
             Ok(false)

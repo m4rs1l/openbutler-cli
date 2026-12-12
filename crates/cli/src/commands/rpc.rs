@@ -6,10 +6,82 @@
 
 use std::path::Path;
 
-use openbutler_protocol::{DaemonRequest, DaemonResponse};
-use serde_json::Value;
+use openbutler_protocol::{DaemonRequest, DaemonResponse, ScreenLine};
+use serde_json::{Value, json};
 
 use crate::CliError;
+
+/// Builds one shaped request: a fresh correlation id plus the
+/// payload fields, flattened into the envelope. Sending it is
+/// `call_request`'s job (stamp + catalog gate).
+pub(crate) fn shaped(action: &str, fields: Vec<(&str, Value)>) -> DaemonRequest {
+    let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
+    for (key, value) in fields {
+        request.payload.insert(key.to_owned(), value);
+    }
+    request
+}
+
+/// [`shaped`] from a whole payload object: its fields become the
+/// request payload, exactly as the hand-built requests did.
+pub(crate) fn shaped_object(action: &str, payload: &Value) -> DaemonRequest {
+    let fields: Vec<(&str, Value)> = payload
+        .as_object()
+        .map(|fields| {
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    shaped(action, fields)
+}
+
+/// The shared query-field shape for the ledger-shaped reads
+/// (`logs.query`, `audit.query`): `limit` always, each set text
+/// filter in the caller's order, then the oldest-first order only
+/// when asked for.
+pub(crate) fn query_fields(
+    limit: impl Into<Value>,
+    text_fields: &[(&'static str, &Option<String>)],
+    oldest: bool,
+) -> Vec<(&'static str, Value)> {
+    let mut fields: Vec<(&'static str, Value)> = vec![("limit", limit.into())];
+    for (name, value) in text_fields {
+        if let Some(text) = value {
+            fields.push((name, json!(text)));
+        }
+    }
+    if oldest {
+        fields.push(("order", json!("oldest")));
+    }
+    fields
+}
+
+/// One stateless action, opened through the session gate and
+/// decoded into the caller's answer type in one place.
+pub(crate) async fn ask_typed<T: serde::de::DeserializeOwned>(
+    data_dir: &std::path::Path,
+    action: &str,
+    label: &'static str,
+    fields: Vec<(&str, Value)>,
+) -> Result<T, CliError> {
+    let mut client = crate::commands::session::open(data_dir).await?;
+    let result = call_request(&mut client, shaped(action, fields)).await?;
+    serde_json::from_value(result).map_err(|source| CliError::Decode {
+        action: label,
+        source,
+    })
+}
+
+/// The host's finished lines out of an answer, decoded in one place.
+pub(crate) fn screen_lines(
+    action: &'static str,
+    result: &Value,
+) -> Result<Vec<ScreenLine>, CliError> {
+    serde_json::from_value(result["lines"].clone())
+        .map_err(|source| CliError::Decode { action, source })
+}
 
 /// Sends one stateless action and returns the daemon's `result` payload.
 ///
@@ -17,16 +89,11 @@ use crate::CliError;
 /// here the success/failure union splits into `Ok(result)` or the daemon's
 /// own refusal sentence.
 pub async fn ask(data_dir: &Path, action: &str) -> Result<Value, CliError> {
-    let mut client = crate::commands::signin::open(data_dir).await?;
+    let mut client = crate::commands::session::open(data_dir).await?;
     let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     stamp_identity(&mut request);
     match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => {
-            // The host publishes its keys with the answer; remember them
-            // so the next help renders this account's own surface.
-            crate::visibility::persist(data_dir, &result);
-            Ok(result)
-        }
+        DaemonResponse::Success { result, .. } => Ok(result),
         DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
     }
 }
@@ -38,7 +105,7 @@ pub async fn ask_with(
     action: &str,
     field: (&str, Value),
 ) -> Result<Value, CliError> {
-    let mut client = crate::commands::signin::open(data_dir).await?;
+    let mut client = crate::commands::session::open(data_dir).await?;
     let mut request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), action);
     request.payload.insert(field.0.to_owned(), field.1);
     stamp_identity(&mut request);
@@ -85,7 +152,7 @@ pub(crate) fn status_request(label: &str) -> DaemonRequest {
 /// success/failure union live in exactly one place. Every shaped
 /// request is stamped with this client's identity on the way out.
 pub(crate) async fn call_request(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     mut request: DaemonRequest,
 ) -> Result<Value, CliError> {
     stamp_identity(&mut request);
@@ -100,7 +167,7 @@ pub(crate) async fn call_request(
 /// composed line. Identity transitions (sign-in, connect-and-sign-in)
 /// print it instead of pasting the status screen - the host states
 /// who this connection is, the client only renders it.
-pub async fn whoami_line(client: &mut crate::client::Client) -> Result<String, CliError> {
+pub async fn whoami_line(client: &mut openbutler_client::Client) -> Result<String, CliError> {
     let request = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "whoami");
     let result = call_request(client, request).await?;
     Ok(result
@@ -112,7 +179,7 @@ pub async fn whoami_line(client: &mut crate::client::Client) -> Result<String, C
 
 /// One request on an open connection, answered as the daemon's payload.
 pub(crate) async fn call_on(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     payload: Option<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
@@ -123,7 +190,7 @@ pub(crate) async fn call_on(
 /// One request with any number of payload fields (the envelope flattens
 /// them), answered as the daemon's payload.
 pub(crate) async fn call_fields(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     fields: Vec<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
@@ -258,6 +325,138 @@ mod tests {
         assert!(
             violations.is_empty(),
             "build status through status_request(): {violations:?}"
+        );
+    }
+
+    /// Source scan: no command dials or sends around the session gate.
+    /// Every verb reaches the host through `session::connect_for` (or
+    /// `session::open` for the streaming run) and sends through this
+    /// module's `call_request`/`call_fields`/`ask*` helpers, so the
+    /// identity stamp and the catalog gate cannot be skipped. The
+    /// allowlisted files are the gate itself (`session.rs`), the
+    /// sign-in acts (`connect.rs`/`login.rs`/`logout.rs`, which dial
+    /// to register or authenticate), the daemon lifecycle's own local
+    /// probes, and the tui adapter (`backend.rs`), which owns its
+    /// streaming wire shaping.
+    #[test]
+    fn no_command_dials_around_the_session_gate() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest.join("src");
+        let rules: &[(&str, &[&str])] = &[
+            (
+                "Client::connect(",
+                &[
+                    "commands/session.rs",
+                    "commands/daemon/lifecycle.rs",
+                    "backend.rs",
+                ],
+            ),
+            (
+                "Client::connect_local(",
+                &[
+                    "commands/session.rs",
+                    "commands/login.rs",
+                    "commands/logout.rs",
+                    "commands/daemon/lifecycle.rs",
+                    "commands/daemon/spawn.rs",
+                ],
+            ),
+            (
+                "connect_local_plane",
+                &["commands/daemon/spawn.rs", "uninstall.rs"],
+            ),
+            ("connect_control_plane", &["commands/daemon/lifecycle.rs"]),
+            (
+                "dial_remote",
+                &[
+                    "commands/session.rs",
+                    "commands/connect.rs",
+                    "commands/login.rs",
+                    "commands/logout.rs",
+                ],
+            ),
+            (".call(", &[]),
+            ("call_with_events", &["commands/run.rs", "backend.rs"]),
+            ("DaemonRequest::new(", &["commands/logout.rs", "backend.rs"]),
+        ];
+        let mut violations = Vec::new();
+        for entry in walk(&src, &mut Vec::new()) {
+            if entry.ends_with("commands/rpc.rs") {
+                continue; // the gate itself, and this scan's home
+            }
+            let text = std::fs::read_to_string(&entry).expect("read source");
+            for (pattern, allowed) in rules {
+                if text.contains(pattern) && !allowed.iter().any(|suffix| entry.ends_with(suffix)) {
+                    violations.push(format!("{}: {pattern}", entry.display()));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "dial and send through session/rpc (see DESIGN R1): {violations:?}"
+        );
+    }
+
+    /// Source scan: stdio and environment reads stay at the edges.
+    /// Handlers return text or write to injected writers; only the
+    /// composition root (`lib.rs` printing, `terminal.rs` prompting),
+    /// the interactive prompt paths, and the entry points that lock
+    /// stdin or check for a terminal touch stdio directly. The data
+    /// directory env is read only in `data_dir.rs` (the daemon exe
+    /// override in spawn, the executor/install-dir overrides, the
+    /// device label in connect, and uninstall's profile paths are
+    /// the documented exceptions).
+    #[test]
+    fn no_command_touches_stdio_or_env_around_the_edges() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest.join("src");
+        let rules: &[(&str, &[&str])] = &[
+            ("println!(", &["lib.rs", "commands/terminal.rs"]),
+            (
+                "print!(",
+                &["lib.rs", "commands/terminal.rs", "uninstall.rs"],
+            ),
+            (
+                "stdin()",
+                &[
+                    "commands/terminal.rs",
+                    "commands/prompt.rs",
+                    "commands/run.rs",
+                    "commands/connect.rs",
+                    "commands/login.rs",
+                    "commands/user.rs",
+                    "commands/setup.rs",
+                    "commands/keys.rs",
+                    "commands/mcp.rs",
+                    "uninstall.rs",
+                ],
+            ),
+            (
+                "env::var",
+                &[
+                    "data_dir.rs",
+                    "commands/daemon/spawn.rs",
+                    "commands/connect.rs",
+                    "commands/executor.rs",
+                    "uninstall.rs",
+                ],
+            ),
+        ];
+        let mut violations = Vec::new();
+        for entry in walk(&src, &mut Vec::new()) {
+            if entry.ends_with("commands/rpc.rs") {
+                continue; // this scan's home carries the pattern literals
+            }
+            let text = std::fs::read_to_string(&entry).expect("read source");
+            for (pattern, allowed) in rules {
+                if text.contains(pattern) && !allowed.iter().any(|suffix| entry.ends_with(suffix)) {
+                    violations.push(format!("{}: {pattern}", entry.display()));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "stdio/env only at the documented edges: {violations:?}"
         );
     }
 

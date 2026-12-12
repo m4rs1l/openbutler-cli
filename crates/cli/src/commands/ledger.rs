@@ -13,10 +13,15 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 use crate::{ActionsCommand, CliError, EventsCommand};
 
 /// `events`: list, `retry <id>`, or `prune --older-than <d> [--yes]`.
-pub async fn events(data_dir: &Path, command: Option<EventsCommand>) -> Result<String, CliError> {
+pub async fn events(
+    data_dir: &Path,
+    command: Option<EventsCommand>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match command {
         None => pretty(&crate::commands::ask(data_dir, "ledger.events").await?),
         Some(EventsCommand::Retry { event_id }) => {
@@ -29,17 +34,21 @@ pub async fn events(data_dir: &Path, command: Option<EventsCommand>) -> Result<S
             pretty(&result)
         }
         Some(EventsCommand::Prune { older_than, yes }) => {
-            prune(data_dir, "events", &older_than, yes).await
+            prune(data_dir, "events", &older_than, yes, ensure).await
         }
     }
 }
 
 /// `actions`: list or `prune --older-than <d> [--yes]`.
-pub async fn actions(data_dir: &Path, command: Option<ActionsCommand>) -> Result<String, CliError> {
+pub async fn actions(
+    data_dir: &Path,
+    command: Option<ActionsCommand>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match command {
         None => pretty(&crate::commands::ask(data_dir, "ledger.actions").await?),
         Some(ActionsCommand::Prune { older_than, yes }) => {
-            prune(data_dir, "actions", &older_than, yes).await
+            prune(data_dir, "actions", &older_than, yes, ensure).await
         }
     }
 }
@@ -55,8 +64,10 @@ async fn prune(
     kind: &'static str,
     older_than: &str,
     yes: bool,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "ledger.prune", ensure).await?;
     let result = call_fields(
         &mut client,
         "ledger.prune",
@@ -67,7 +78,6 @@ async fn prune(
         ],
     )
     .await?;
-    let lines: Vec<crate::ui::ScreenLine> =
-        serde_json::from_value(result["lines"].clone()).unwrap_or_default();
+    let lines = crate::commands::rpc::screen_lines("ledger.prune", &result).unwrap_or_default();
     Ok(crate::ui::screen(&lines))
 }

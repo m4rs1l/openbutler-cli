@@ -26,7 +26,7 @@ pub const SETUP_TTY_REFUSAL: &str = "setup needs an interactive terminal. Run it
 /// Where the password comes from, and whether a terminal is there at all.
 /// Production passes [`TerminalPrompt`]; tests pass a scripted one, so the
 /// guard and the prompts stay exercised without a real tty.
-pub trait SecretPrompt {
+pub trait SecretPrompt: Send {
     /// Whether a human terminal is attached (the guard runs before any dial).
     fn is_interactive(&self) -> bool;
     /// Asks for one secret, masking what is typed.

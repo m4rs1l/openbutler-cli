@@ -17,13 +17,10 @@ use std::time::Duration;
 use openbutler_protocol::entry::SessionEntry;
 use openbutler_protocol::session::TextDeltaKind;
 use openbutler_protocol::session::run::{PendingQuestion, RunState, ToolCallRequest};
-use openbutler_protocol::{
-    AttachResult, DaemonEvent, DaemonRequest, DaemonResponse, SessionEntriesPatch,
-};
+use openbutler_protocol::{AttachResult, DaemonEvent, DaemonResponse, SessionEntriesPatch};
 use serde_json::{Value, json};
 
 use crate::CliError;
-use crate::client::Client;
 
 /// Knobs of the one-shot flow (testable deadlines, legacy defaults).
 pub struct RunOptions {
@@ -55,13 +52,18 @@ pub async fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let mut client = Client::connect(data_dir).await?;
+    let mut client = crate::commands::session::open(data_dir).await?;
 
     // A fresh chat: the daemon opens the draft and hands out the binding.
-    let attach = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "attach")
-        .with("clientKind", json!("terminal"))
-        .with("newChatSession", json!(true));
-    let attach_value = ask(&mut client, attach).await?;
+    let attach = crate::commands::rpc::shaped(
+        "attach",
+        vec![
+            ("clientKind", json!("terminal")),
+            ("newChatSession", json!(true)),
+            ("originId", json!(crate::machine_id::machine_id(data_dir))),
+        ],
+    );
+    let attach_value = crate::commands::rpc::call_request(&mut client, attach).await?;
     let attach: AttachResult =
         serde_json::from_value(attach_value).map_err(|source| CliError::Decode {
             action: "attach",
@@ -78,9 +80,13 @@ pub async fn run(
 
     // The daemon reads one message object (text and images together), the
     // same shape its parseQueuedMessage expects.
-    let send = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.send")
-        .with("message", json!({ "text": options.request, "images": [] }))
-        .with("bindingKey", json!(binding_key));
+    let send = crate::commands::rpc::shaped(
+        "session.send",
+        vec![
+            ("message", json!({ "text": options.request, "images": [] })),
+            ("bindingKey", json!(binding_key)),
+        ],
+    );
     let response = tokio::time::timeout_at(
         start_deadline,
         client.call_with_events(&send, |event| {
@@ -105,7 +111,7 @@ pub async fn run(
             tokio::select! {
                 interrupted = tokio::signal::ctrl_c() => {
                     let _ = interrupted;
-                    Ok::<Option<DaemonEvent>, crate::client::ClientError>(None)
+                    Ok::<Option<DaemonEvent>, openbutler_client::ClientError>(None)
                 }
                 event = client.next_event() => event.map(Some),
             }
@@ -115,8 +121,8 @@ pub async fn run(
             // Ctrl-C: stop the run and leave cleanly (the source's
             // interrupt handler sets no exit code).
             Ok(Ok(None)) => {
-                let stop = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.stop");
-                let _ = client.call(&stop).await;
+                let stop = crate::commands::rpc::shaped("session.stop", Vec::new());
+                let _ = crate::commands::rpc::call_request(&mut client, stop).await;
                 return Ok(());
             }
             Ok(Ok(Some(event))) => {
@@ -128,8 +134,8 @@ pub async fn run(
             Ok(Err(error)) => return Err(CliError::Client(error)),
             // The window elapsed: start failure or the idle stop.
             Err(_) => {
-                let stop = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.stop");
-                let _ = client.call(&stop).await;
+                let stop = crate::commands::rpc::shaped("session.stop", Vec::new());
+                let _ = crate::commands::rpc::call_request(&mut client, stop).await;
                 return Err(if render.run_started {
                     CliError::Run(
                         "One-shot run stopped: no session progress was reported for 10 minutes."
@@ -156,11 +162,14 @@ pub async fn run(
             match prompt_approval(&request, err) {
                 None => {}
                 Some(allowed) => {
-                    let reply =
-                        DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.approve")
-                            .with("approvalId", json!(approval_id))
-                            .with("decision", json!(if allowed { "allow" } else { "deny" }))
-                            .with("bindingKey", json!(binding_key));
+                    let reply = crate::commands::rpc::shaped(
+                        "session.approve",
+                        vec![
+                            ("approvalId", json!(approval_id)),
+                            ("decision", json!(if allowed { "allow" } else { "deny" })),
+                            ("bindingKey", json!(binding_key)),
+                        ],
+                    );
                     let response = client
                         .call_with_events(&reply, |event| render.apply(&event, out, err))
                         .await?;
@@ -173,16 +182,20 @@ pub async fn run(
             && render.prompted_questions.insert(question.id.clone())
         {
             let answer = prompt_question(&question, err);
-            let reply = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "session.answer")
-                .with("questionId", json!(question.id))
-                .with(
-                    "answer",
-                    match answer {
-                        Some(text) => Value::String(text),
-                        None => Value::Null,
-                    },
-                )
-                .with("bindingKey", json!(binding_key));
+            let reply = crate::commands::rpc::shaped(
+                "session.answer",
+                vec![
+                    ("questionId", json!(question.id)),
+                    (
+                        "answer",
+                        match answer {
+                            Some(text) => Value::String(text),
+                            None => Value::Null,
+                        },
+                    ),
+                    ("bindingKey", json!(binding_key)),
+                ],
+            );
             let response = client
                 .call_with_events(&reply, |event| render.apply(&event, out, err))
                 .await?;
@@ -195,14 +208,6 @@ pub async fn run(
 
 fn start_failure() -> CliError {
     CliError::Run("The background host did not start the one-shot run.".to_owned())
-}
-
-/// Sends one stateless action and returns its `result`.
-async fn ask(client: &mut Client, request: DaemonRequest) -> Result<Value, CliError> {
-    match client.call(&request).await? {
-        DaemonResponse::Success { result, .. } => Ok(result),
-        DaemonResponse::Failure { error, .. } => Err(CliError::Answer(error)),
-    }
 }
 
 /// Asks for an approval on a terminal. Without one there is no answer:

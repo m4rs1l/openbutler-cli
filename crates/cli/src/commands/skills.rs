@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the finished screen lines.
 #[derive(Deserialize)]
@@ -19,8 +20,8 @@ struct Answer {
 }
 
 /// Asks the host and prints its screen.
-pub async fn run(data_dir: &Path) -> Result<String, CliError> {
-    let mut client = crate::client::Client::connect(data_dir).await?;
+pub async fn run(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String, CliError> {
+    let mut client = crate::commands::session::connect_for(data_dir, "skills.list", ensure).await?;
     let result = call_fields(&mut client, "skills.list", Vec::new()).await?;
     let answer: Answer = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "skills",

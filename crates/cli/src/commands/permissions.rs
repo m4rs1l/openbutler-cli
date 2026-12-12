@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the finished lines.
 #[derive(Deserialize)]
@@ -33,6 +34,7 @@ pub async fn run(
     review_timeout: Option<u64>,
     approval_timeout: Option<u64>,
     review_model: Option<String>,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut fields: Vec<(&str, Value)> = Vec::new();
     if let Some(mode) = &mode {
@@ -48,7 +50,8 @@ pub async fn run(
         fields.push(("reviewModel", Value::String(model.clone())));
     }
 
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "permissions.manage", ensure).await?;
     let result = call_fields(&mut client, "permissions.manage", fields).await?;
     let report: PermissionsReport =
         serde_json::from_value(result).map_err(|source| CliError::Decode {
