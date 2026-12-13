@@ -5,7 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute,
+    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand, UserCommand,
+    commands, execute,
 };
 use openbutler_client::remote;
 use openbutler_protocol::{
@@ -22,9 +23,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod accounts;
 mod auth;
 mod daemon;
+mod providers;
 mod screens;
 mod session;
-mod setup;
 type Responder = Arc<dyn Fn(&DaemonRequest) -> DaemonResponse + Send + Sync>;
 /// One process-wide sweep of abandoned scratch trees. A test that panics or is
 /// cancelled cannot remove its directory, and gate runs would otherwise pile
@@ -688,7 +689,7 @@ impl ScriptTerm {
         }
     }
 }
-impl openbutler_cli::commands::setup::Term for ScriptTerm {
+impl openbutler_cli::commands::terminal::Term for ScriptTerm {
     fn write(&mut self, text: &str) {
         self.transcript.push(text.to_owned());
     }

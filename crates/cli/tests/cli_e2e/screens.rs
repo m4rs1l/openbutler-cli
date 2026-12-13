@@ -368,7 +368,7 @@ async fn usage_refusal_is_the_daemon_sentence() {
     assert_eq!(sentence, "days must be a whole number between 1 and 3650.");
 }
 
-// --- setup ----------------------------------------------------------------
+// --- config ---------------------------------------------------------------
 
 #[tokio::test]
 async fn config_prints_the_hosts_screen() {

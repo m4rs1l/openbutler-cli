@@ -3,8 +3,8 @@
 
 use crate::args::Command;
 use crate::args::{
-    ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand,
-    NotificationsCommand, OnOff, UserCommand,
+    ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand, ModelsCommand,
+    NotificationsCommand, OnOff, ProvidersCommand, UserCommand,
 };
 use crate::commands;
 use crate::commands::run;
@@ -220,10 +220,38 @@ pub(crate) async fn execute_with(
             model,
             json,
         } => commands::usage::run(data_dir, days, session, model, json, ensure).await,
-        // The wizard writes to the real terminal as it goes; through this
-        // buffered path the guard fires first, so a non-terminal caller
-        // gets the refusal sentence and no prompts.
-        Command::Setup => commands::setup::run(data_dir).await.map(|()| String::new()),
+        Command::Providers { command } => match command {
+            Some(ProvidersCommand::Add {
+                id,
+                url,
+                npm,
+                keys,
+                key_stdin,
+            }) => commands::providers::add(data_dir, id, url, npm, keys, key_stdin, ensure).await,
+            Some(ProvidersCommand::Remove { id }) => {
+                commands::providers::remove(data_dir, id, ensure).await
+            }
+            Some(ProvidersCommand::List { limit, filter }) => {
+                commands::providers::list(data_dir, limit, filter, ensure).await
+            }
+            None => {
+                commands::providers::list(
+                    data_dir,
+                    commands::providers::DEFAULT_LIMIT,
+                    None,
+                    ensure,
+                )
+                .await
+            }
+        },
+        Command::Models { command } => match command {
+            ModelsCommand::Add { provider, model } => {
+                commands::models::add(data_dir, provider, model, ensure).await
+            }
+            ModelsCommand::Remove { provider, model } => {
+                commands::models::remove(data_dir, provider, model, ensure).await
+            }
+        },
 
         Command::Mcp { action } => commands::mcp::run(data_dir, action, ensure).await,
         Command::Config { command } => match command {
@@ -298,12 +326,16 @@ pub(crate) async fn execute_with(
             request,
             workspace,
             session,
+            provider,
+            model,
         } => {
             let mut out = Vec::new();
             let mut err = Vec::new();
             let options = run::RunOptions {
                 workspace_root: workspace.map(std::path::PathBuf::from),
                 session_id: session,
+                provider_id: provider,
+                model_id: model,
                 ..run::RunOptions::new(request)
             };
             run::run(data_dir, options, &mut out, &mut err).await?;

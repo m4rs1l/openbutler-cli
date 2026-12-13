@@ -88,12 +88,10 @@ pub async fn run_foreground_with(
 /// `openbutler daemon start` — spawn the host (or report the one that
 /// is already answering) and wait until its endpoint responds.
 ///
-/// Divergences from the source, deliberate and listed: the
-/// `defaultModelReady` guard is a settings/key/catalog computation that
-/// belongs daemon-side (the backend-owned rule) and this
-/// build's status carries no model field yet, so start does not
-/// pre-check; the `--listen` flag and its settings write land with their
-/// own slices.
+/// Divergences from the source, deliberate and listed: readiness is a
+/// settings/key/catalog computation that belongs daemon-side (the
+/// backend-owned rule), so start does not pre-check here; the
+/// `--listen` flag and its settings write land with their own slices.
 pub async fn start(
     data_dir: &Path,
     listen: Option<String>,

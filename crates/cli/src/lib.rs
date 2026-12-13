@@ -25,8 +25,9 @@ mod error;
 
 pub use app::main_entry;
 pub use args::{
-    ActionsCommand, BackupCommand, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    ExecutorCommand, KeysCommand, NotificationsCommand, OnOff, SessionsCommand, UserCommand,
+    ActionsCommand, BackupCommand, ConfigCommand, DaemonCommand, DeviceCommand,
+    EventsCommand, ExecutorCommand, KeysCommand, ModelsCommand, NotificationsCommand, OnOff,
+    ProvidersCommand, SessionsCommand, UserCommand,
 };
 pub use args::{Cli, Command, VERSION_IDENTITY, identity};
 pub use dispatch::execute;

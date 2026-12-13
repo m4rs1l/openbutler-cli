@@ -20,9 +20,6 @@ pub const MISMATCH: &str = "The two passwords are not the same.";
 /// Nothing arrived on standard input.
 pub const NO_STDIN_PASSWORD: &str = "No password arrived on standard input.";
 
-/// The refusal when stdin is not a terminal (the source's guard).
-pub const SETUP_TTY_REFUSAL: &str = "setup needs an interactive terminal. Run it from a real terminal, or edit settings.yaml directly.";
-
 /// Where the password comes from, and whether a terminal is there at all.
 /// Production passes [`TerminalPrompt`]; tests pass a scripted one, so the
 /// guard and the prompts stay exercised without a real tty.

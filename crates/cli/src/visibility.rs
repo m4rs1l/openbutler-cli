@@ -38,10 +38,13 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
         // The operational log, the ledgers and the audit chain.
         "log" | "audit" | "events" | "actions" => Some("logs.read"),
-        // Host configuration and integrations (settings.setup lives here too).
-        "setup" | "permissions" | "mcp" | "agent-computer" => Some("settings.manage"),
-        // Reads and sessions: member-visible by their own keys.
-        "info" | "about" | "config" | "usage" => Some("status.read"),
+        // Host configuration and integrations (the providers add/remove
+        // and models rows are gated per child below; this root row is
+        // the models surface, which has no read half).
+        "permissions" | "mcp" | "agent-computer" | "models" => Some("settings.manage"),
+        // Reads and sessions: member-visible by their own keys. The
+        // providers root is its bare list screen, like config's.
+        "info" | "about" | "config" | "usage" | "providers" => Some("status.read"),
         "run" | "approve" => Some("sessions.write"),
         "notifications" => Some("notifications"),
         "skills" | "list-models" => Some("catalog.read"),
@@ -76,6 +79,17 @@ pub fn executor_capability(sub: &str) -> Option<&'static str> {
 pub fn config_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "update" => Some("settings.manage"),
+        _ => None,
+    }
+}
+
+/// The capability a `providers <sub>` row needs (the bare `providers`
+/// screen is the list, `status.read` at the root; the writes inside it
+/// are settings writes).
+pub fn providers_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "list" => Some("status.read"),
+        "add" | "remove" => Some("settings.manage"),
         _ => None,
     }
 }
@@ -180,6 +194,13 @@ pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
         keys,
         config_capability,
         required_capability("config"),
+    );
+    hide_children(
+        &mut command,
+        "providers",
+        keys,
+        providers_capability,
+        providers_capability("list"),
     );
     command
 }
@@ -332,7 +353,7 @@ mod tests {
         let text = help_of(Some(&member_keys()));
         // The options the keys do not carry are simply not there - the
         // Discord rule: no refusal sentence, no row at all.
-        for hidden in ["user", "admin", "keys", "backup", "log", "audit", "setup"] {
+        for hidden in ["user", "admin", "keys", "backup", "log", "audit", "models"] {
             assert!(
                 !text.contains(&format!("\n  {hidden} ")),
                 "`{hidden}` must be hidden:\n{text}"
@@ -348,6 +369,7 @@ mod tests {
             "about",
             "connect",
             "notifications",
+            "providers",
         ] {
             assert!(
                 text.contains(&format!("\n  {shown} ")),
@@ -490,6 +512,14 @@ mod tests {
             assert!(
                 name == "help" || config_capability(name).is_some(),
                 "config subcommand `{name}` has no visibility classification"
+            );
+        }
+        let providers = command.find_subcommand("providers").expect("providers row");
+        for row in providers.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || providers_capability(name).is_some(),
+                "providers subcommand `{name}` has no visibility classification"
             );
         }
     }

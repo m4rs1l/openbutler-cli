@@ -23,12 +23,12 @@ pub mod models;
 pub mod notifications;
 pub mod permissions;
 pub mod prompt;
+pub mod providers;
 pub mod rpc;
 pub mod run;
 pub mod session;
 
 pub mod sessions;
-pub mod setup;
 pub mod skills;
 pub mod terminal;
 pub mod usage;

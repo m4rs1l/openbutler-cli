@@ -228,7 +228,7 @@ async fn keys_remove_unknown_provider_surfaces_the_daemon_sentence() {
             version: DAEMON_PROTOCOL_VERSION,
             id: request.id.clone(),
             ok: false,
-            error: "Unknown provider \"nope\". Configure it first with openbutler setup."
+            error: "Unknown provider \"nope\". Add it first with: openbutler providers add nope."
                 .to_owned(),
         },
         other => panic!("unexpected action {other}"),

@@ -128,6 +128,23 @@ pub enum Command {
         /// chat; the session's bound workspace applies.
         #[arg(long, value_name = "ID")]
         session: Option<String>,
+        /// Provider to stamp on the fresh chat (needs --model; the
+        /// pair is the daemon's call, this client only carries it).
+        #[arg(
+            long,
+            value_name = "ID",
+            requires = "model",
+            conflicts_with = "session"
+        )]
+        provider: Option<String>,
+        /// Model to stamp on the fresh chat (needs --provider).
+        #[arg(
+            long,
+            value_name = "ID",
+            requires = "provider",
+            conflicts_with = "session"
+        )]
+        model: Option<String>,
     },
     /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
     Daemon {
@@ -288,9 +305,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<ActionsCommand>,
     },
-    /// First-run setup wizard (interactive).
-    Setup,
-    /// Providers, the default model, and readiness at a glance.
+    /// Providers and readiness at a glance.
     Config {
         /// `config update on|off` flips the patch retrieval switch.
         #[command(subcommand)]
@@ -315,6 +330,16 @@ pub enum Command {
     Mcp {
         /// list | add | remove (bare: the interactive menu).
         action: Option<String>,
+    },
+    /// Manage providers: add, list, or remove one (bare: list).
+    Providers {
+        #[command(subcommand)]
+        command: Option<ProvidersCommand>,
+    },
+    /// Add or remove one model on a provider's saved list.
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
     },
     /// Manage provider API keys in the secret store.
     Keys {
@@ -454,6 +479,65 @@ pub enum UserCommand {
     },
     /// Change this account's own password (old proof, new stored).
     Passwd,
+}
+
+/// `openbutler providers` subcommands: one-shot provider management.
+/// Keys travel through `--key` (repeatable) or `--key-stdin`, never as
+/// a positional argument a shell history would keep.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ProvidersCommand {
+    /// Add or update one provider in a single save.
+    Add {
+        /// The provider id.
+        id: String,
+        /// Endpoint URL, for a custom provider.
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// The npm package that speaks this provider.
+        #[arg(long, value_name = "PACKAGE")]
+        npm: Option<String>,
+        /// One API key; repeat for more. Without any key the save is a
+        /// keyless upsert and stored credentials stay untouched.
+        #[arg(long = "key", value_name = "KEY")]
+        keys: Vec<String>,
+        /// Also read keys from standard input, one per line.
+        #[arg(long)]
+        key_stdin: bool,
+    },
+    /// List providers (the handler applies limit and filter host-side).
+    List {
+        /// Rows to show; 50 by default.
+        #[arg(long, value_name = "N", default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+        /// Only providers whose id contains this text.
+        #[arg(long, value_name = "TERM")]
+        filter: Option<String>,
+    },
+    /// Remove a provider: its record, order slot and stored keys.
+    Remove {
+        /// The provider id `providers list` printed.
+        id: String,
+    },
+}
+
+/// `openbutler models` subcommands: edit one provider's saved model
+/// list. There is no default model anywhere; a session names its own.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ModelsCommand {
+    /// Add one model id to a provider's saved list.
+    Add {
+        /// The provider id.
+        provider: String,
+        /// The model id to add.
+        model: String,
+    },
+    /// Remove one model id from a provider's saved list.
+    Remove {
+        /// The provider id.
+        provider: String,
+        /// The model id to remove.
+        model: String,
+    },
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]

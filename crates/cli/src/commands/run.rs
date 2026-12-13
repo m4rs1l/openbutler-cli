@@ -32,6 +32,12 @@ pub struct RunOptions {
     /// Existing session to continue (`--session`) instead of opening
     /// a fresh chat.
     pub session_id: Option<String>,
+    /// Provider id to stamp on the fresh chat (`--provider`); the
+    /// daemon stamps the pair or refuses it whole.
+    pub provider_id: Option<String>,
+    /// Model id to stamp on the fresh chat (`--model`), with
+    /// `provider_id` as one pair or not at all.
+    pub model_id: Option<String>,
     /// First progress must arrive within this window (legacy 5 seconds).
     pub start_timeout: Duration,
     /// No state change while busy for this long stops the run
@@ -46,6 +52,8 @@ impl RunOptions {
             request: request.into(),
             workspace_root: None,
             session_id: None,
+            provider_id: None,
+            model_id: None,
             start_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_secs(600),
         }
@@ -91,6 +99,15 @@ pub async fn run(
         attach_fields.push(("newChatSession", json!(true)));
         if let Some(root) = &options.workspace_root {
             attach_fields.push(("workspaceRoot", json!(absolute_string(root))));
+        }
+        // The explicit pair rides a fresh chat only; each half is
+        // carried as given and the daemon's pair rule refuses a
+        // half-pair in its own sentence — never recomposed here.
+        if let Some(provider) = &options.provider_id {
+            attach_fields.push(("providerId", json!(provider)));
+        }
+        if let Some(model) = &options.model_id {
+            attach_fields.push(("modelId", json!(model)));
         }
     }
     let attach = crate::commands::rpc::shaped("attach", attach_fields);

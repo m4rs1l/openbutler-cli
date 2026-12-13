@@ -1,12 +1,12 @@
-//! Shared terminal prompting: the `Term` seam every interactive verb
-//! drives (`setup`, `keys`, `mcp`). The wizard that first needed it no
-//! longer owns it; production uses `StdTerm`, tests script answers.
+//! Shared terminal prompting: the `Term` seam the interactive verbs
+//! drive (`keys`, `mcp`). Production uses `StdTerm`; tests script
+//! answers.
 
 use std::io::Write;
 
-/// Collects the complete key list for one provider (setup.ts L81): the
-/// prompts name the provider, an empty first answer refuses, and the
-/// stored line shows only the last four characters.
+/// Collects the complete key list for one provider: the prompts name
+/// the provider, an empty first answer refuses, and the stored line
+/// shows only the last four characters.
 pub fn ask_keys<T: Term + ?Sized>(term: &mut T, owner: &str) -> Option<Vec<String>> {
     let mut keys: Vec<String> = Vec::new();
     loop {
@@ -76,7 +76,7 @@ fn last_four(key: &str) -> String {
         .collect()
 }
 
-/// The wizard's terminal: writes go straight to stdout, prompts are
+/// The real terminal: writes go straight to stdout, prompts are
 /// flushed before the read.
 pub struct StdTerm;
 
@@ -100,8 +100,8 @@ impl Term for StdTerm {
     }
 }
 
-/// What the wizard needs from a terminal. The real one is `StdTerm`;
-/// tests script the answers and capture the transcript.
+/// What an interactive verb needs from a terminal. The real one is
+/// `StdTerm`; tests script the answers and capture the transcript.
 pub trait Term {
     fn write(&mut self, text: &str);
     fn read_line(&mut self, prompt: &str) -> Option<String>;

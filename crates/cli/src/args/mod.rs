@@ -5,8 +5,8 @@ mod command;
 
 pub use command::{
     ActionsCommand, BackupCommand, Command, ConfigCommand, DaemonCommand, DeviceCommand,
-    EventsCommand, ExecutorCommand, KeysCommand, NotificationsCommand, OnOff, SessionsCommand,
-    UserCommand,
+    EventsCommand, ExecutorCommand, KeysCommand, ModelsCommand, NotificationsCommand, OnOff,
+    ProvidersCommand, SessionsCommand, UserCommand,
 };
 
 use clap::Parser;
@@ -60,8 +60,8 @@ pub fn identity() -> String {
 #[cfg(test)]
 mod install_tests {
     use super::{
-        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, NotificationsCommand,
-        UserCommand,
+        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, ModelsCommand,
+        NotificationsCommand, ProvidersCommand, UserCommand,
     };
     use clap::Parser;
 
@@ -98,6 +98,180 @@ mod install_tests {
         };
         let text = error.to_string();
         assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The wizard is gone by design: `setup` must not parse, because the
+    /// one-shot `providers`/`models` commands own provider setup now.
+    #[test]
+    fn setup_command_is_gone() {
+        use clap::Parser;
+        let error = match Cli::try_parse_from(["openbutler", "setup"]) {
+            Ok(_) => panic!("`setup` was removed; `providers add` owns provider setup"),
+            Err(error) => error,
+        };
+        let text = error.to_string();
+        assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The providers family parses every spelling: bare lists, add
+    /// carries its keys as repeatable flags (or stdin), never positional.
+    #[test]
+    fn providers_family_parses() {
+        match parse(&["openbutler", "providers"]).command {
+            Some(Command::Providers { command: None }) => {}
+            _ => panic!("bare providers lists"),
+        }
+        match parse(&["openbutler", "providers", "list"]).command {
+            Some(Command::Providers {
+                command:
+                    Some(ProvidersCommand::List {
+                        limit: 50,
+                        filter: None,
+                    }),
+            }) => {}
+            _ => panic!("providers list defaults to 50 rows, no filter"),
+        }
+        match parse(&[
+            "openbutler",
+            "providers",
+            "list",
+            "--limit",
+            "5",
+            "--filter",
+            "ver",
+        ])
+        .command
+        {
+            Some(Command::Providers {
+                command:
+                    Some(ProvidersCommand::List {
+                        limit: 5,
+                        filter: Some(filter),
+                    }),
+            }) => assert_eq!(filter, "ver"),
+            _ => panic!("providers list carries limit and filter"),
+        }
+        match parse(&[
+            "openbutler",
+            "providers",
+            "add",
+            "vercel",
+            "--url",
+            "http://h",
+            "--npm",
+            "@ai-sdk/vercel",
+            "--key",
+            "sk-one",
+            "--key",
+            "sk-two",
+            "--key-stdin",
+        ])
+        .command
+        {
+            Some(Command::Providers {
+                command:
+                    Some(ProvidersCommand::Add {
+                        id,
+                        url,
+                        npm,
+                        keys,
+                        key_stdin,
+                    }),
+            }) => {
+                assert_eq!(id, "vercel");
+                assert_eq!(url.as_deref(), Some("http://h"));
+                assert_eq!(npm.as_deref(), Some("@ai-sdk/vercel"));
+                assert_eq!(keys, ["sk-one", "sk-two"]);
+                assert!(key_stdin);
+            }
+            _ => panic!("providers add carries url, npm and both key sources"),
+        }
+        match parse(&["openbutler", "providers", "remove", "vercel"]).command {
+            Some(Command::Providers {
+                command: Some(ProvidersCommand::Remove { id }),
+            }) => assert_eq!(id, "vercel"),
+            _ => panic!("providers remove carries the id"),
+        }
+    }
+
+    #[test]
+    fn models_family_parses() {
+        match parse(&["openbutler", "models", "add", "vercel", "mimo-v2.6-flash"]).command {
+            Some(Command::Models {
+                command: ModelsCommand::Add { provider, model },
+            }) => {
+                assert_eq!(provider, "vercel");
+                assert_eq!(model, "mimo-v2.6-flash");
+            }
+            _ => panic!("models add carries provider and model"),
+        }
+        match parse(&[
+            "openbutler",
+            "models",
+            "remove",
+            "vercel",
+            "mimo-v2.6-flash",
+        ])
+        .command
+        {
+            Some(Command::Models {
+                command: ModelsCommand::Remove { provider, model },
+            }) => {
+                assert_eq!(provider, "vercel");
+                assert_eq!(model, "mimo-v2.6-flash");
+            }
+            _ => panic!("models remove carries provider and model"),
+        }
+    }
+
+    /// The run pair is clap-enforced shape: both flags or neither, and
+    /// never beside --session (a continued session keeps its own pair).
+    #[test]
+    fn run_provider_model_pair_rules() {
+        match parse(&[
+            "openbutler",
+            "run",
+            "hi",
+            "--provider",
+            "vercel",
+            "--model",
+            "mimo-v2.6-flash",
+        ])
+        .command
+        {
+            Some(Command::Run {
+                provider: Some(provider),
+                model: Some(model),
+                ..
+            }) => {
+                assert_eq!(provider, "vercel");
+                assert_eq!(model, "mimo-v2.6-flash");
+            }
+            _ => panic!("the pair parses together"),
+        }
+        assert!(
+            Cli::try_parse_from(["openbutler", "run", "hi", "--provider", "vercel"]).is_err(),
+            "--provider without --model must refuse at parse"
+        );
+        assert!(
+            Cli::try_parse_from(["openbutler", "run", "hi", "--model", "m"]).is_err(),
+            "--model without --provider must refuse at parse"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "run",
+                "hi",
+                "--session",
+                "ses-1",
+                "--provider",
+                "vercel",
+                "--model",
+                "m",
+            ])
+            .is_err(),
+            "the pair conflicts with --session"
+        );
     }
 
     /// The `client:` line and `--version` are one string: identity is

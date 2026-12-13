@@ -91,6 +91,8 @@ pub fn main_entry() -> std::process::ExitCode {
                 request,
                 workspace,
                 session,
+                provider,
+                model,
             } => {
                 let mut out = std::io::stdout();
                 let mut err = std::io::stderr();
@@ -99,6 +101,8 @@ pub fn main_entry() -> std::process::ExitCode {
                     run::RunOptions {
                         workspace_root: workspace.map(std::path::PathBuf::from),
                         session_id: session,
+                        provider_id: provider,
+                        model_id: model,
                         ..run::RunOptions::new(request)
                     },
                     &mut out,
@@ -111,11 +115,6 @@ pub fn main_entry() -> std::process::ExitCode {
             Command::Daemon {
                 command: Some(DaemonCommand::Run { listen, no_listen }),
             } => commands::daemon::run_foreground(&data_dir::data_dir(), listen, no_listen).await,
-            // The wizard prompts on the real stdio itself; it must not be
-            // wrapped in the buffered `println!` path.
-            Command::Setup => commands::setup::run(&data_dir::data_dir())
-                .await
-                .map(|()| 0),
             // The manager prompts on the real stdio itself.
             Command::Mcp { action } => commands::mcp::run(
                 &data_dir::data_dir(),

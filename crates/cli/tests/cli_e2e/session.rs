@@ -905,6 +905,50 @@ async fn a_run_with_workspace_sends_the_root_and_origin_in_attach() {
 }
 
 #[tokio::test]
+async fn a_run_with_a_provider_pair_stamps_it_on_the_fresh_chat() {
+    let dir = unique_dir("run-pair-flag");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert_eq!(
+                request.payload.get("providerId").and_then(Value::as_str),
+                Some("vercel"),
+                "the pair's provider travels on attach"
+            );
+            assert_eq!(
+                request.payload.get("modelId").and_then(Value::as_str),
+                Some("mimo-v2.6-flash"),
+                "the pair's model travels on attach"
+            );
+            assert_eq!(request.payload.get("newChatSession"), Some(&json!(true)));
+            assert!(
+                request.payload.get("workspaceRoot").is_none(),
+                "the pair alone declares no workspace"
+            );
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let options = openbutler_cli::commands::run::RunOptions {
+        provider_id: Some("vercel".to_owned()),
+        model_id: Some("mimo-v2.6-flash".to_owned()),
+        ..openbutler_cli::commands::run::RunOptions::new("say hello")
+    };
+    let error = openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
 async fn a_run_with_session_attaches_the_existing_chat_without_a_root() {
     let dir = unique_dir("run-session-flag");
     let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
@@ -921,6 +965,11 @@ async fn a_run_with_session_attaches_the_existing_chat_without_a_root() {
             assert!(
                 request.payload.get("workspaceRoot").is_none(),
                 "the session's own bound workspace applies, not a new root"
+            );
+            assert!(
+                request.payload.get("providerId").is_none()
+                    && request.payload.get("modelId").is_none(),
+                "a continued session keeps its own stamped pair"
             );
             success(request, attach_fixture())
         }
@@ -953,6 +1002,11 @@ async fn a_plain_run_sends_no_workspace_root() {
             assert!(
                 request.payload.get("workspaceRoot").is_none(),
                 "the default run declares no workspace"
+            );
+            assert!(
+                request.payload.get("providerId").is_none()
+                    && request.payload.get("modelId").is_none(),
+                "the default run stamps no pair: there is no default to fall back to"
             );
             assert_eq!(request.payload.get("newChatSession"), Some(&json!(true)));
             success(request, attach_fixture())

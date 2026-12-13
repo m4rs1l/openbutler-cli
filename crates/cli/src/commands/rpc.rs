@@ -432,7 +432,7 @@ mod tests {
                     "commands/connect.rs",
                     "commands/login.rs",
                     "commands/user.rs",
-                    "commands/setup.rs",
+                    "commands/providers.rs",
                     "commands/keys.rs",
                     "commands/mcp.rs",
                     "uninstall.rs",

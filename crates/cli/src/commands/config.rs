@@ -1,5 +1,5 @@
-//! `openbutler config` — the manager screen: what is set up, which provider
-//! is the default, and what still stands between this machine and a run.
+//! `openbutler config` — the manager screen: what is set up and what
+//! still stands between this machine and a run.
 //!
 //! Source: `cli-main.ts` `runConfig` (L169-213). Every decision — labels,
 //! counts, the default pair, readiness sentences, the table layout, the
@@ -10,8 +10,9 @@
 //!   real tool counts on the first run; our host starts the download and
 //!   answers at once, so a first run shows `unknown` and the extra line
 //!   says why;
-//! - the no-default hint names `openbutler run` (design ruling: the verb is
-//!   `run`, not `--ask`);
+//! - there is no default provider or model anywhere in the host's
+//!   report: readiness counts configured providers only, and the hint
+//!   names `providers add`;
 //! - provider rows follow the stored `providerOrder`; when no order was ever
 //!   recorded they list id-sorted, because our settings maps are sorted and
 //!   the source's YAML insertion order is not recoverable from them.
