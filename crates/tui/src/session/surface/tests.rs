@@ -307,6 +307,51 @@ fn a_delta_in_the_window_gap_is_refused_not_dropped() {
     );
 }
 
+/// A refused patch is atomic: its appends must not consume indices
+/// the board never received, or the next real append would skip one.
+#[test]
+fn a_refused_patch_leaves_the_surface_unchanged() {
+    let mut surface = Surface::default();
+    collect(
+        &mut surface,
+        &snapshot(
+            r#"{"kind":"assistant","text":"a"},{"kind":"assistant","text":"b"}"#,
+            r#","entriesFrom":100,"totalEntries":200"#,
+        ),
+    );
+    // One patch carrying both an append (which would land at 200)
+    // and a gap delta (150, never received): refused whole.
+    let refused = surface
+        .apply(&patch(
+            &delta(
+                r#"{"kind":"user","text":"new"}"#,
+                "",
+                r#"{"index":150,"delta":"lost"}"#,
+            ),
+            RUN,
+        ))
+        .expect_err("the gap delta refuses the whole patch");
+    assert_eq!(
+        refused,
+        Reject::Index {
+            index: 150,
+            next: 201
+        }
+    );
+    // The next append still takes 200 - the refused patch consumed
+    // nothing.
+    let changes = collect(
+        &mut surface,
+        &patch(&delta(r#"{"kind":"user","text":"again"}"#, "", ""), RUN),
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::Append { index: 200, .. })),
+        "{changes:#?}"
+    );
+}
+
 /// A delta above the newest index names an entry that does not exist.
 /// Appending it anywhere would put a sentence in a line of its own.
 #[test]

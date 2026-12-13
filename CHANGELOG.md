@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TUI surface: a refused patch is now atomic. Delta indices are
+  validated against the state the patch would produce before any
+  mutation, so a patch carrying both an append and an unreceived
+  delta no longer consumes the append index it never delivered.
 - Help visibility: `config` no longer hides itself when only its
   `update` switch is gated away. Its bare screen is gated on
   `status.read` at the root, so a key holder who lacks
