@@ -1,0 +1,521 @@
+//! The command tree's enums: every verb and subverb, nothing else.
+
+/// `openbutler backup` subcommands. Bare `backup` creates a snapshot.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum BackupCommand {
+    /// List the host's snapshots, newest first.
+    List,
+    /// Delete one snapshot by id.
+    Delete {
+        /// The snapshot id `list` printed.
+        id: String,
+    },
+    /// Restore one snapshot (the host restarts on the restored state).
+    Restore {
+        /// The snapshot id `list` printed.
+        id: String,
+    },
+    /// The automatic snapshot schedule.
+    Schedule {
+        /// enable | disable | status
+        action: String,
+        /// Snapshot interval in seconds (enable only; the daemon default when omitted).
+        #[arg(long, value_name = "SECONDS")]
+        every: Option<u64>,
+    },
+}
+
+/// `openbutler events` subcommands (cli-main.ts L1585-1610).
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum EventsCommand {
+    /// Move a retryable event back to pending.
+    Retry {
+        /// The event id `events` printed.
+        event_id: String,
+    },
+    /// Delete settled events older than a window (preview without `--yes`).
+    Prune {
+        /// A window like 30d, 12h, 90m, or 2w.
+        #[arg(long, value_name = "DURATION")]
+        older_than: String,
+        /// Actually delete (preview otherwise).
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// `openbutler sessions` subcommands (cli-main.ts L1465).
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum SessionsCommand {
+    /// Delete saved sessions older than a window (preview without `--yes`).
+    Prune {
+        /// A window like 30d, 12h, 90m, or 2w.
+        #[arg(long, value_name = "DURATION")]
+        older_than: String,
+        /// Actually delete (preview otherwise).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Search saved transcripts for keywords.
+    Search {
+        /// Two to four distinctive keywords, not a sentence.
+        query: String,
+        /// Maximum matches to return.
+        #[arg(long)]
+        limit: Option<i64>,
+        /// Matches to skip, for paging.
+        #[arg(long)]
+        offset: Option<i64>,
+        /// Also search text that came from tool output.
+        #[arg(long)]
+        include_outputs: bool,
+        /// Print the raw answer instead of the screen.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `openbutler actions` subcommands.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ActionsCommand {
+    /// Delete terminal actions older than a window (preview without `--yes`).
+    Prune {
+        /// A window like 30d, 12h, 90m, or 2w.
+        #[arg(long, value_name = "DURATION")]
+        older_than: String,
+        /// Actually delete (preview otherwise).
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// The S1 command set; the tree grows with each slice.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum Command {
+    /// Which host this client is attached to: up or not, since when,
+    /// through which door, and which client this is.
+    #[command(alias = "status")]
+    Info {
+        /// Print the host's answer as JSON, capability keys included.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Who this connection is: one line from the host; `--full` adds
+    /// the keys and this client's own registration and session.
+    Whoami {
+        /// Add the keys, the registered target, and the session expiry.
+        #[arg(long)]
+        full: bool,
+    },
+    /// List saved sessions, or prune the ones older than a window.
+    Sessions {
+        #[command(subcommand)]
+        command: Option<SessionsCommand>,
+    },
+    /// Send one request to the agent, print its answer, exit.
+    Run {
+        /// The request text for the agent.
+        #[arg(value_name = "REQUEST")]
+        request: String,
+    },
+    /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
+    Daemon {
+        #[command(subcommand)]
+        command: Option<DaemonCommand>,
+    },
+    /// The origin executor's background service: spawn it, report it, or stop it.
+    Executor {
+        #[command(subcommand)]
+        command: Option<ExecutorCommand>,
+    },
+    /// Stop the background host (same as `openbutler daemon stop`).
+    Stop,
+    /// Restart the background host (same as `openbutler daemon restart`).
+    Restart,
+    /// Remove the installed program; the data stays unless --purge.
+    Uninstall {
+        /// Remove the data directory too: memories, sessions, settings.
+        #[arg(long)]
+        purge: bool,
+        /// Report what would go, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the confirmation prompt (a terminal is required without it).
+        #[arg(long)]
+        force: bool,
+    },
+    /// List recent auto-review denials; `approve <n>` retries one exactly once.
+    Approve {
+        /// The number `openbutler approve` printed.
+        #[arg(value_name = "N")]
+        index: Option<u32>,
+    },
+    /// Models a tool-using turn can run on (bare `--list-models`).
+    #[command(hide = true)]
+    ListModels {
+        /// One provider id.
+        #[arg(long, value_name = "ID")]
+        provider: Option<String>,
+        /// Substring match on `provider/model`.
+        #[arg(long, value_name = "TERM")]
+        filter: Option<String>,
+        /// Rows to show; 200 by default.
+        #[arg(long, value_name = "N")]
+        limit: Option<u32>,
+    },
+    /// Read the host's log: newest first, with filters and --follow.
+    Log {
+        /// Change a level instead of reading: error | warn | info | debug | trace.
+        #[arg(
+            long,
+            value_name = "LEVEL",
+            conflicts_with_all = ["level", "follow", "limit", "code", "since", "until", "event", "session", "oldest"]
+        )]
+        set_level: Option<String>,
+        /// Only records of this level (error | warn | info | debug | trace).
+        #[arg(long)]
+        level: Option<String>,
+        /// Exact event name, e.g. door.first_event_timeout.
+        #[arg(long)]
+        event: Option<String>,
+        /// Only records carrying this session id.
+        #[arg(long)]
+        session: Option<String>,
+        /// Only records with this code, e.g. FirstEventTimeout.
+        #[arg(long)]
+        code: Option<String>,
+        /// Only records of this category (door, host, sidecar, provider);
+        /// with --set-level, the category whose threshold moves.
+        #[arg(long)]
+        category: Option<String>,
+        /// Earliest record, RFC 3339.
+        #[arg(long)]
+        since: Option<String>,
+        /// Latest record, RFC 3339.
+        #[arg(long)]
+        until: Option<String>,
+        /// How many records to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+        /// Keep printing new records until interrupted.
+        #[arg(long)]
+        follow: bool,
+        /// Print the oldest matches first (the default is newest first).
+        #[arg(long)]
+        oldest: bool,
+    },
+    /// Read the audit chain: who did what, newest first (append-only).
+    Audit {
+        /// Exact audit event, e.g. audit.key_changed (sent as `event`).
+        #[arg(long)]
+        action: Option<String>,
+        /// Who acted: a device session id, `local`, or a username.
+        #[arg(long)]
+        actor: Option<String>,
+        /// How it ended: ok | denied | failed.
+        #[arg(long)]
+        result: Option<String>,
+        /// Earliest record, RFC 3339.
+        #[arg(long)]
+        since: Option<String>,
+        /// Latest record, RFC 3339.
+        #[arg(long)]
+        until: Option<String>,
+        /// How many records to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+        /// Print the oldest matches first (the default is newest first).
+        #[arg(long)]
+        oldest: bool,
+    },
+    /// The notification inbox: list what the host has, or mark it read.
+    Notifications {
+        /// Mark instead of listing: one id, or --all for the whole inbox.
+        #[command(subcommand)]
+        action: Option<NotificationsCommand>,
+        /// Only unread notifications.
+        #[arg(long)]
+        unread: bool,
+        /// How many rows to show (the newest first; default 20).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        /// Only this kind, e.g. update.available.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the whole answer as JSON instead of the composed lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage the host's user accounts: list, add, remove, disable, enable.
+    User {
+        /// The account operation to run.
+        #[command(subcommand)]
+        action: UserCommand,
+    },
+    /// Show recorded token use and cost.
+    Usage {
+        /// Window length in days.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        days: u32,
+        /// Only rows of this session id.
+        #[arg(long)]
+        session: Option<String>,
+        /// Only rows of this provider/model (a bare provider also works).
+        #[arg(long)]
+        model: Option<String>,
+        /// Print raw JSON instead of the table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read the recorded background events (retry and prune included).
+    Events {
+        #[command(subcommand)]
+        command: Option<EventsCommand>,
+    },
+    /// Read the tool calls the agent has run, with their outcomes.
+    Actions {
+        #[command(subcommand)]
+        command: Option<ActionsCommand>,
+    },
+    /// First-run setup wizard (interactive).
+    Setup,
+    /// Providers, the default model, and readiness at a glance.
+    Config {
+        /// `config update on|off` flips the patch retrieval switch.
+        #[command(subcommand)]
+        command: Option<ConfigCommand>,
+    },
+    /// Version, shell, runtime and the configuration paths.
+    About,
+
+    /// Snapshot the host data directory into a timestamped backup.
+    Backup {
+        #[command(subcommand)]
+        command: Option<BackupCommand>,
+        /// Print raw JSON instead of the table (create only).
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List the global Agent Skills this machine offers.
+    Skills,
+
+    /// Manage the Model Context Protocol servers this client uses.
+    Mcp {
+        /// list | add | remove (bare: the interactive menu).
+        action: Option<String>,
+    },
+    /// Manage provider API keys in the secret store.
+    Keys {
+        #[command(subcommand)]
+        command: Option<KeysCommand>,
+    },
+    /// The approval rules: mode, timeouts, reviewer model.
+    Permissions {
+        /// workspace | auto-review | full-access (bare: show the current one).
+        mode: Option<String>,
+        /// Auto-review verdict timeout in seconds (5-600).
+        #[arg(long, value_name = "SECONDS")]
+        review_timeout: Option<u64>,
+        /// Tool-approval timeout in seconds (5-600).
+        #[arg(long, value_name = "SECONDS")]
+        approval_timeout: Option<u64>,
+        /// Reviewer model `<provider>/<model>`, or `none` for the main model.
+        #[arg(long, value_name = "PROVIDER/MODEL")]
+        review_model: Option<String>,
+    },
+    /// The agent computer (per-account docker containers): enable,
+    /// disable or remove the feature (bare: the status screen).
+    AgentComputer {
+        /// enable | disable | remove (bare: show the status screen).
+        op: Option<String>,
+    },
+    /// Register a host with this client; add a username to sign in at once.
+    Connect {
+        /// The host and port, e.g. 100.64.0.5:8317 (the pinned default door).
+        target: Option<String>,
+        /// The account username: with it, connect signs in immediately;
+        /// without it, connect only registers the host.
+        username: Option<String>,
+        /// Forget the saved connection instead of registering.
+        #[arg(long)]
+        forget: bool,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Sign in to the registered host (the stored account unless named).
+    Login {
+        /// The account username; defaults to the stored account.
+        username: Option<String>,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Sign out of the host: revoke the session there and drop the local copy.
+    Logout {
+        /// Also drop the registration and the stored account (full forget).
+        #[arg(long)]
+        forget: bool,
+    },
+    /// This account's device sessions: who signed in, and the door out of one.
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommand,
+    },
+}
+
+/// `openbutler config` subcommands; bare `config` prints the report.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ConfigCommand {
+    /// Flip the patch-update retrieval switch (on by default).
+    Update {
+        /// on = retrieve patch releases, off = never check.
+        state: OnOff,
+    },
+}
+
+/// The two states of a switch on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+/// `openbutler device` subcommands: this account's own sessions.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum DeviceCommand {
+    /// List this account's device sessions.
+    List,
+    /// Revoke one device session by its id.
+    Revoke {
+        /// The session id printed by `openbutler device list`.
+        id: String,
+    },
+}
+
+/// `openbutler notifications` subcommands: the mark-read half.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum NotificationsCommand {
+    /// Mark notifications read: one id, or --all for the whole inbox.
+    Read {
+        /// The notification id (notif-…); omit with --all.
+        id: Option<String>,
+        /// Mark every notification in the inbox.
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum UserCommand {
+    /// List the accounts.
+    List {
+        /// The raw answer as JSON instead of the host's screen.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add an account under a role; the password is prompted, never an argument.
+    Add {
+        /// The username to create.
+        username: String,
+        /// The role to grant.
+        #[arg(long, default_value = "member")]
+        role: String,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Remove an account and its device sessions.
+    Remove {
+        /// The username to remove.
+        username: String,
+    },
+    /// Sign an account off; its sessions are revoked.
+    Disable {
+        /// The username to disable.
+        username: String,
+    },
+    /// Sign a disabled account back in.
+    Enable {
+        /// The username to enable.
+        username: String,
+    },
+    /// Change this account's own password (old proof, new stored).
+    Passwd,
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum KeysCommand {
+    /// Add keys for a provider (masked prompts; needs a terminal).
+    Add {
+        /// The provider id.
+        provider: String,
+    },
+    /// List providers and their stored key counts.
+    List,
+    /// Remove every key of a provider (confirmed; needs a terminal).
+    Remove {
+        /// The provider id.
+        provider: String,
+    },
+}
+
+/// `openbutler executor` subcommands (faz8b): the origin-side
+/// background service's lifecycle. The verbs relay to the daemon
+/// binary (`openbutlerd executor --status|--shutdown`) — this client
+/// carries bytes, never decisions.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ExecutorCommand {
+    /// Spawn the executor service for this data dir (or repeat the
+    /// daemon's refusal when one already runs).
+    Start,
+    /// Report whether the executor service runs here.
+    Status,
+    /// Signal the executor service to stop.
+    Stop,
+    /// Register the executor to start at sign-in on this machine.
+    Enable,
+    /// Unregister the executor's sign-in entry on this machine.
+    Disable,
+    /// Update the executor binary in place (checksum-verified).
+    Update,
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum DaemonCommand {
+    /// Show the running host and its report.
+    Status,
+    /// Stop the background host gracefully.
+    Stop,
+    /// Restart the host: stop it, wait for it to go, start it again.
+    Restart,
+    /// Run the host in the foreground.
+    Run {
+        /// Remote listener for this run (`host:port`); not saved.
+        #[arg(long, value_name = "HOST:PORT", conflicts_with = "no_listen")]
+        listen: Option<String>,
+        /// Refuse the saved listener for this run.
+        #[arg(long)]
+        no_listen: bool,
+    },
+    /// Start the background host (or report the running one).
+    Start {
+        /// Save the listener address (host:port) for every later start.
+        #[arg(long, value_name = "HOST:PORT", conflicts_with = "no_listen")]
+        listen: Option<String>,
+        /// Refuse the saved listener for this run and clear it.
+        #[arg(long)]
+        no_listen: bool,
+    },
+    /// Start the host automatically at sign-in.
+    Enable,
+    /// Remove this machine's login entry and program files.
+    Uninstall {
+        /// Also remove the data directory (memories, sessions, settings).
+        #[arg(long)]
+        purge: bool,
+    },
+    /// Check for a newer release, install it, and restart the host.
+    Update,
+}

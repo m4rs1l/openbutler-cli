@@ -1,5 +1,11 @@
 # openbutler-cli
 
+> [!WARNING]
+> **Pre-release: not ready for use.** The OpenButler ecosystem is not
+> ready yet. The product is not usable in its current state, and no
+> feature is guaranteed to work. Work on a stable release is in
+> progress, and it will be published soon.
+
 The command-line client for OpenButler. It is one binary, `openbutler`, that
 speaks the framed protocol owned by
 [openbutler-protocol](https://github.com/m4rs1l/openbutler-protocol) to a host

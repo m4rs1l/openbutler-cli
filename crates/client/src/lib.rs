@@ -13,4 +13,7 @@
 mod client;
 pub mod remote;
 
-pub use client::*;
+pub use client::{
+    Client, ClientError, address_of, control_plane_address, format_address, parse_address,
+    unreachable_sentence,
+};
