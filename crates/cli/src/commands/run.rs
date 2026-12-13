@@ -26,6 +26,12 @@ use crate::CliError;
 pub struct RunOptions {
     /// The request text the agent runs.
     pub request: String,
+    /// Workspace folder on this machine to bind the fresh chat to
+    /// (`--workspace`); `None` keeps the unbound default.
+    pub workspace_root: Option<std::path::PathBuf>,
+    /// Existing session to continue (`--session`) instead of opening
+    /// a fresh chat.
+    pub session_id: Option<String>,
     /// First progress must arrive within this window (legacy 5 seconds).
     pub start_timeout: Duration,
     /// No state change while busy for this long stops the run
@@ -38,10 +44,25 @@ impl RunOptions {
     pub fn new(request: impl Into<String>) -> Self {
         Self {
             request: request.into(),
+            workspace_root: None,
+            session_id: None,
             start_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_secs(600),
         }
     }
+}
+
+/// The wire spelling of a `--workspace` path: absolute, as the
+/// attach contract requires. Resolution is lexical only (join
+/// against the current directory) — whether the folder exists is
+/// the executor's call where the files live, never the client's.
+fn absolute_string(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    absolute.display().to_string()
 }
 
 /// Runs one request to completion, writing the answer to `out` and
@@ -54,15 +75,25 @@ pub async fn run(
 ) -> Result<(), CliError> {
     let mut client = crate::commands::session::open(data_dir).await?;
 
-    // A fresh chat: the daemon opens the draft and hands out the binding.
-    let attach = crate::commands::rpc::shaped(
-        "attach",
-        vec![
-            ("clientKind", json!("terminal")),
-            ("newChatSession", json!(true)),
-            ("originId", json!(crate::machine_id::machine_id(data_dir))),
-        ],
-    );
+    // A fresh chat — or the named existing one: the daemon opens the
+    // draft (binding a declared workspaceRoot to this machine's
+    // origin when one is named) and hands out the binding. The
+    // client only carries the path and its own origin id; the
+    // record stamp is the daemon's and the folder check is the
+    // executor's, where the files live.
+    let mut attach_fields: Vec<(&str, Value)> = vec![
+        ("clientKind", json!("terminal")),
+        ("originId", json!(crate::machine_id::machine_id(data_dir))),
+    ];
+    if let Some(session_id) = &options.session_id {
+        attach_fields.push(("chatSessionId", json!(session_id)));
+    } else {
+        attach_fields.push(("newChatSession", json!(true)));
+        if let Some(root) = &options.workspace_root {
+            attach_fields.push(("workspaceRoot", json!(absolute_string(root))));
+        }
+    }
+    let attach = crate::commands::rpc::shaped("attach", attach_fields);
     let attach_value = crate::commands::rpc::call_request(&mut client, attach).await?;
     let attach: AttachResult =
         serde_json::from_value(attach_value).map_err(|source| CliError::Decode {

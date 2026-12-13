@@ -294,10 +294,19 @@ pub(crate) async fn execute_with(
         },
         // The buffered path (tests and callers without a terminal); the
         // binary streams a run straight to the real stdio.
-        Command::Run { request } => {
+        Command::Run {
+            request,
+            workspace,
+            session,
+        } => {
             let mut out = Vec::new();
             let mut err = Vec::new();
-            run::run(data_dir, run::RunOptions::new(request), &mut out, &mut err).await?;
+            let options = run::RunOptions {
+                workspace_root: workspace.map(std::path::PathBuf::from),
+                session_id: session,
+                ..run::RunOptions::new(request)
+            };
+            run::run(data_dir, options, &mut out, &mut err).await?;
             let mut text = String::from_utf8_lossy(&out).into_owned();
             if !err.is_empty() {
                 text.push_str(&String::from_utf8_lossy(&err));

@@ -87,12 +87,20 @@ pub fn main_entry() -> std::process::ExitCode {
     let outcome: Result<i32, CliError> = runtime.block_on(async {
         match command {
             // A run streams live: stdout and stderr go straight through.
-            Command::Run { request } => {
+            Command::Run {
+                request,
+                workspace,
+                session,
+            } => {
                 let mut out = std::io::stdout();
                 let mut err = std::io::stderr();
                 run::run(
                     &data_dir::data_dir(),
-                    run::RunOptions::new(request),
+                    run::RunOptions {
+                        workspace_root: workspace.map(std::path::PathBuf::from),
+                        session_id: session,
+                        ..run::RunOptions::new(request)
+                    },
                     &mut out,
                     &mut err,
                 )

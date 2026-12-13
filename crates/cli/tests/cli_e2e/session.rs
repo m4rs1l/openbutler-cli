@@ -854,3 +854,127 @@ async fn sessions_search_json_prints_the_raw_answer() {
     assert_eq!(value["dropped"], json!(["the"]));
     assert!(text.contains("\"snippet\""), "{text}");
 }
+
+#[tokio::test]
+async fn a_run_with_workspace_sends_the_root_and_origin_in_attach() {
+    let dir = unique_dir("run-workspace-flag");
+    let workspace = dir.join("ws-folder");
+    let expected_root = workspace.display().to_string();
+    let responder: Responder =
+        Arc::new(
+            move |request: &DaemonRequest| match request.action.as_str() {
+                "attach" => {
+                    assert_eq!(
+                        request.payload.get("workspaceRoot").and_then(Value::as_str),
+                        Some(expected_root.as_str()),
+                        "the declared workspace root travels on attach"
+                    );
+                    assert_eq!(
+                        request.payload.get("newChatSession"),
+                        Some(&json!(true)),
+                        "a fresh chat still opens"
+                    );
+                    let origin = request
+                        .payload
+                        .get("originId")
+                        .and_then(Value::as_str)
+                        .expect("origin id rides along");
+                    assert!(!origin.is_empty(), "origin id is the machine identity");
+                    success(request, attach_fixture())
+                }
+                "session.send" => DaemonResponse::Failure {
+                    version: DAEMON_PROTOCOL_VERSION,
+                    id: request.id.clone(),
+                    ok: false,
+                    error: "stop after attach".to_owned(),
+                },
+                other => panic!("unexpected action {other}"),
+            },
+        );
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let options = openbutler_cli::commands::run::RunOptions {
+        workspace_root: Some(workspace),
+        ..openbutler_cli::commands::run::RunOptions::new("say hello")
+    };
+    let error = openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
+async fn a_run_with_session_attaches_the_existing_chat_without_a_root() {
+    let dir = unique_dir("run-session-flag");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert_eq!(
+                request.payload.get("chatSessionId").and_then(Value::as_str),
+                Some("ses-existing"),
+                "the named session attaches"
+            );
+            assert!(
+                request.payload.get("newChatSession").is_none(),
+                "no fresh chat opens beside the named one"
+            );
+            assert!(
+                request.payload.get("workspaceRoot").is_none(),
+                "the session's own bound workspace applies, not a new root"
+            );
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let options = openbutler_cli::commands::run::RunOptions {
+        session_id: Some("ses-existing".to_owned()),
+        ..openbutler_cli::commands::run::RunOptions::new("say hello")
+    };
+    let error = openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
+async fn a_plain_run_sends_no_workspace_root() {
+    let dir = unique_dir("run-plain-attach");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert!(
+                request.payload.get("workspaceRoot").is_none(),
+                "the default run declares no workspace"
+            );
+            assert_eq!(request.payload.get("newChatSession"), Some(&json!(true)));
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let error = openbutler_cli::commands::run::run(
+        &dir,
+        openbutler_cli::commands::run::RunOptions::new("say hello"),
+        &mut out,
+        &mut err,
+    )
+    .await
+    .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}

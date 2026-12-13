@@ -117,6 +117,17 @@ pub enum Command {
         /// The request text for the agent.
         #[arg(value_name = "REQUEST")]
         request: String,
+        /// Run in this workspace folder on this machine: tools execute
+        /// here through the local executor. The daemon stamps the
+        /// workspace record with this path and this machine as its
+        /// origin; the executor validates the folder where the files
+        /// live.
+        #[arg(long, value_name = "PATH", conflicts_with = "session")]
+        workspace: Option<String>,
+        /// Continue this existing session instead of starting a new
+        /// chat; the session's bound workspace applies.
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
     },
     /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
     Daemon {
