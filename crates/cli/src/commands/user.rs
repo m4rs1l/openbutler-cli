@@ -12,18 +12,13 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::commands::connect::{SecretPrompt, TerminalPrompt};
-use crate::{CliError, commands};
+use crate::CliError;
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt};
+use crate::commands::session::EnsureDaemon;
 
-/// Refusal when there is no terminal to prompt on and no password was piped.
-pub const TTY_REFUSAL: &str = "user add needs an interactive terminal: the password is prompted twice, never passed as an argument. Pipe it with --password-stdin instead.";
-
-/// The two prompts did not agree. Composed here because only the terminal
-/// saw the confirmation.
-pub const MISMATCH: &str = "The two passwords are not the same.";
-
-/// Nothing arrived on standard input.
-pub const NO_STDIN_PASSWORD: &str = "No password arrived on standard input.";
+pub use super::prompt::USER_TTY_REFUSAL as TTY_REFUSAL;
+pub use super::prompt::{MISMATCH, NO_STDIN_PASSWORD, collect_password, read_password_line};
+use crate::commands::rpc::call_fields;
 
 /// The parsed `openbutler user` arguments, handed over as one value.
 pub struct Args {
@@ -65,21 +60,33 @@ pub enum Action {
 }
 
 /// Runs one account action through the host.
-pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    args: Args,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match args.action {
         Action::Add { username, role } => {
             if args.password_stdin {
-                add_from_stdin(data_dir, &username, &role, &mut std::io::stdin().lock()).await
+                add_from_stdin(
+                    data_dir,
+                    &username,
+                    &role,
+                    &mut std::io::stdin().lock(),
+                    ensure,
+                )
+                .await
             } else {
-                add(data_dir, &username, &role, &mut TerminalPrompt).await
+                add(data_dir, &username, &role, &mut TerminalPrompt, ensure).await
             }
         }
         Action::List { json } => {
             // One rule for the whole verb family: every `user.*` action
             // belongs to the backend (the protocol's exposure), so the
             // connection dials the registered host and never starts one.
-            let mut client = crate::commands::target::connect_for(data_dir, "user.list").await?;
-            let result = commands::daemon::call_fields(&mut client, "user.list", vec![]).await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.list", ensure).await?;
+            let result = call_fields(&mut client, "user.list", vec![]).await?;
             if json {
                 to_pretty(
                     &result,
@@ -93,7 +100,8 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             // The host answers first: a dead host costs no prompts. Then
             // the old password proves the caller and the new one is typed
             // twice, before anything leaves this terminal.
-            let mut client = crate::commands::target::connect_for(data_dir, "user.passwd").await?;
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.passwd", ensure).await?;
             let mut prompt = TerminalPrompt;
             if !prompt.is_interactive() {
                 return Err(CliError::Answer(
@@ -104,7 +112,7 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             }
             let current = prompt.ask("Current password: ")?;
             let next = collect_password(&mut prompt, "the new password")?;
-            let result = commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "user.passwd",
                 vec![("current", json!(current)), ("next", json!(next))],
@@ -113,8 +121,9 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Remove { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.remove").await?;
-            let result = commands::daemon::call_fields(
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.remove", ensure).await?;
+            let result = call_fields(
                 &mut client,
                 "user.remove",
                 vec![("username", json!(username))],
@@ -123,8 +132,9 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Disable { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.disable").await?;
-            let result = commands::daemon::call_fields(
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.disable", ensure).await?;
+            let result = call_fields(
                 &mut client,
                 "user.disable",
                 vec![("username", json!(username))],
@@ -133,8 +143,9 @@ pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
             host_lines(&result)
         }
         Action::Enable { username } => {
-            let mut client = crate::commands::target::connect_for(data_dir, "user.enable").await?;
-            let result = commands::daemon::call_fields(
+            let mut client =
+                crate::commands::session::connect_for(data_dir, "user.enable", ensure).await?;
+            let result = call_fields(
                 &mut client,
                 "user.enable",
                 vec![("username", json!(username))],
@@ -153,8 +164,9 @@ pub async fn add(
     username: &str,
     role: &str,
     prompt: &mut dyn SecretPrompt,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
+    let mut client = crate::commands::session::connect_for(data_dir, "user.add", ensure).await?;
     let password = collect_password(prompt, username)?;
     send_add(&mut client, username, &password, role).await
 }
@@ -167,20 +179,21 @@ pub async fn add_from_stdin(
     username: &str,
     role: &str,
     source: &mut dyn BufRead,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "user.add").await?;
+    let mut client = crate::commands::session::connect_for(data_dir, "user.add", ensure).await?;
     let password = read_password_line(source)?;
     send_add(&mut client, username, &password, role).await
 }
 
 /// One `user.add` ask once the password exists.
 async fn send_add(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     username: &str,
     password: &str,
     role: &str,
 ) -> Result<String, CliError> {
-    let result = commands::daemon::call_fields(
+    let result = call_fields(
         client,
         "user.add",
         vec![
@@ -191,35 +204,6 @@ async fn send_add(
     )
     .await?;
     host_lines(&result)
-}
-
-/// The two prompts on a terminal, compared before they leave it. Split out
-/// so a test drives it through the trait.
-pub fn collect_password(prompt: &mut dyn SecretPrompt, username: &str) -> Result<String, CliError> {
-    if !prompt.is_interactive() {
-        return Err(CliError::Answer(TTY_REFUSAL.to_owned()));
-    }
-    let password = prompt.ask(&format!("Password for {username}: "))?;
-    let repeated = prompt.ask(&format!("Repeat the password for {username}: "))?;
-    if password != repeated {
-        return Err(CliError::Answer(MISMATCH.to_owned()));
-    }
-    Ok(password)
-}
-
-/// The first line of `source`, so a caller without a terminal can
-/// provision an account. Only the line ending is trimmed: a password may
-/// contain spaces.
-pub fn read_password_line(source: &mut dyn BufRead) -> Result<String, CliError> {
-    let mut line = String::new();
-    source
-        .read_line(&mut line)
-        .map_err(|error| CliError::Answer(format!("Reading the password failed: {error}")))?;
-    let password = line.trim_end_matches(['\r', '\n']);
-    if password.is_empty() {
-        return Err(CliError::Answer(NO_STDIN_PASSWORD.to_owned()));
-    }
-    Ok(password.to_owned())
 }
 
 /// The host's composed lines, verbatim — the client prints the sentences

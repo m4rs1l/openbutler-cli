@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- TUI surface: a refused patch is now atomic. Delta indices are
+  validated against the state the patch would produce before any
+  mutation, so a patch carrying both an append and an unreceived
+  delta no longer consumes the append index it never delivered.
+- Help visibility: `config` no longer hides itself when only its
+  `update` switch is gated away. Its bare screen is gated on
+  `status.read` at the root, so a key holder who lacks
+  `settings.manage` still sees `config` (without the switch) in
+  help, instead of losing the row entirely.
+
+### Changed
+
+- Embedder-facing surfaces: command handlers that dial through the
+  session gate now take an `EnsureDaemon` port parameter
+  (`execute()` keeps its signature as a wrapper),
+  `SecretPrompt` now requires `Send`, and `commands::target` /
+  `commands::signin` moved to `commands::session`.
+
 ## [0.0.24] - 2026-12-11
 
 ### Added
@@ -17,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   machine acts), and `schedule enable|disable|status` drives the
   automatic snapshot switch (`--every <seconds>` on enable). Bare
   `backup` still creates one snapshot.
+## [0.0.25] - 2026-12-12
+
+### Added
+
 - Executor discovery and verbs: `executor start|status|stop` resolve
   the standalone `openbutler-executor` binary (env override, sibling,
   global bin directory, legacy daemon fallback), `enable|disable`
