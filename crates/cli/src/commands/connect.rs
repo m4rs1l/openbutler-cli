@@ -16,43 +16,19 @@
 //! are about those files, never about the host: everything else printed
 //! here is the host's own screen.
 
-use std::io::IsTerminal;
 use std::path::Path;
 
 use openbutler_client::ClientError;
+use openbutler_protocol::BackendTarget;
 use openbutler_protocol::auth::LoginSuccess;
-use openbutler_protocol::{AccountFile, BackendTarget};
 
-use crate::client::{Client, format_address, parse_address};
-use crate::remote::{self, StoredSession};
 use crate::{CliError, ui};
+use openbutler_client::remote;
+use openbutler_client::{Client, format_address, parse_address};
 
-/// Refusal when there is no terminal to prompt on and no line was piped.
-pub const TTY_REFUSAL: &str = "connect needs an interactive terminal: the password is prompted, never passed as an argument. Pipe it with --password-stdin instead.";
-
-/// Where the password comes from, and whether a terminal is there at all.
-/// Production passes [`TerminalPrompt`]; tests pass a scripted one, so the
-/// guard and the prompts stay exercised without a real tty.
-pub trait SecretPrompt {
-    /// Whether a human terminal is attached (the guard runs before any dial).
-    fn is_interactive(&self) -> bool;
-    /// Asks for one secret, masking what is typed.
-    fn ask(&mut self, label: &str) -> Result<String, CliError>;
-}
-
-/// The real terminal: masked, no echo.
-pub struct TerminalPrompt;
-
-impl SecretPrompt for TerminalPrompt {
-    fn is_interactive(&self) -> bool {
-        std::io::stdin().is_terminal()
-    }
-
-    fn ask(&mut self, label: &str) -> Result<String, CliError> {
-        rpassword::prompt_password(label)
-            .map_err(|error| CliError::Answer(format!("cannot read the password: {error}")))
-    }
-}
+pub use super::prompt::CONNECT_TTY_REFUSAL as TTY_REFUSAL;
+pub(crate) use super::prompt::stamp;
+pub use super::prompt::{SecretPrompt, TerminalPrompt};
 
 /// Runs `connect`: register the host, optionally sign in, and print the
 /// host's own status screen - plus one line about the files this client
@@ -163,24 +139,14 @@ pub async fn run_with_source(
 
     // The one-shot first run: registration plus sign-in in one command.
     let password = if password_stdin {
-        crate::commands::user::read_password_line(source)?
+        super::prompt::read_password_line(source)?
     } else {
         prompt.ask("Password: ")?
     };
 
     let mut client = Client::dial_remote(&address, data_dir).await?;
     let issued: LoginSuccess = client.login(&username, &password, &device).await?;
-    remote::save_session(
-        data_dir,
-        &StoredSession {
-            session_id: issued.device_id,
-            token: issued.token,
-            expires_at: issued.expires_at,
-        },
-    )
-    .map_err(CliError::Backend)?;
-    remote::save_account(data_dir, &AccountFile::new(&username, stamp()))
-        .map_err(CliError::Backend)?;
+    crate::commands::session::store_issued(data_dir, &username, &issued)?;
 
     // The host's own identity line: the connection just signed in, so
     // whoami states it - composed by the host, never recomposed here.
@@ -204,12 +170,4 @@ pub(crate) fn device_label() -> String {
         }
     }
     "unknown".to_owned()
-}
-
-/// The client's own stamp for `savedAt` (informational, never trusted by the
-/// host).
-pub(crate) fn stamp() -> String {
-    chrono::Utc::now()
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
 }

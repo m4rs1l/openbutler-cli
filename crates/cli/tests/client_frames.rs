@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use openbutler_cli::client::Client;
+use openbutler_client::Client;
 use openbutler_protocol::{DAEMON_PROTOCOL_VERSION, DaemonEvent};
 use tokio::io::AsyncWriteExt;
 
