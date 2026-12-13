@@ -491,12 +491,12 @@ async fn daemon_update_on_a_down_registered_host_reports_it() {
     let dir = unique_dir("update-down-host");
     let target =
         openbutler_protocol::BackendTarget::new("127.0.0.1", 1, "cli-test", "2026-12-01T00:00:00Z");
-    let session = openbutler_cli::client::remote::StoredSession {
+    let session = openbutler_client::remote::StoredSession {
         session_id: "ses-TEST".to_owned(),
         token: "obt_test".to_owned(),
         expires_at: "2099-01-01T00:00:00Z".to_owned(),
     };
-    openbutler_cli::client::remote::save(&dir, &target, &session).expect("store the backend");
+    openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
     let error = execute(
         Command::Daemon {

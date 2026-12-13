@@ -5,8 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute, remote,
+    NotificationsCommand, OnOff, SessionsCommand, UserCommand, commands, execute,
 };
+use openbutler_client::remote;
 use openbutler_protocol::{
     DAEMON_PROTOCOL_VERSION, DaemonRequest, DaemonResponse, DaemonStatus, FrameDecoder,
     MAX_DAEMON_FRAME_BYTES,

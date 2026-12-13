@@ -4,10 +4,6 @@
 //! envelopes from `openbutler-protocol`, and renders the state the daemon
 //! computed. No rule, filter, or count is produced here.
 
-//! the daemon through the same code these commands do, and neither crate owns the
-// other.
-pub use openbutler_client as client;
-pub use openbutler_client::remote;
 pub mod catalog;
 pub mod commands;
 pub mod data_dir;

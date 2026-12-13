@@ -8,7 +8,7 @@ use crate::commands::call_request;
 
 /// One request on an open connection, answered as the daemon's payload.
 pub(crate) async fn call_on(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     payload: Option<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
@@ -19,7 +19,7 @@ pub(crate) async fn call_on(
 /// One request with any number of payload fields (the envelope flattens
 /// them), answered as the daemon's payload.
 pub(crate) async fn call_fields(
-    client: &mut crate::client::Client,
+    client: &mut openbutler_client::Client,
     action: &str,
     fields: Vec<(&str, serde_json::Value)>,
 ) -> Result<serde_json::Value, CliError> {
