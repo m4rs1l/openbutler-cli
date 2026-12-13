@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.0.26] - 2026-12-13
 
 ### Fixed
 
@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`execute()` keeps its signature as a wrapper),
   `SecretPrompt` now requires `Send`, and `commands::target` /
   `commands::signin` moved to `commands::session`.
+- The `openbutler_cli::client` / `::remote` re-exports are gone;
+  name `openbutler_client` directly. Release bundles embed the
+  standalone executor from the openbutler-executor repository's
+  releases instead of the daemon's.
 
 ## [0.0.24] - 2026-12-11
 
