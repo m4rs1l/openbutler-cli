@@ -3,8 +3,8 @@
 
 use opentui::prelude::*;
 
-use crate::ACCENT;
 use crate::session::{self, Entry, Head, RunView, Tone, Tool, ToolState};
+use crate::theme::ACCENT;
 
 /// What the empty state says under the product name: what the host is and
 /// which chat is open.
