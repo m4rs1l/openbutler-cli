@@ -3,8 +3,8 @@
 //!
 //! The host answers the `status` action with the finished screen
 //! (`lines`): the pid, the start time, the workspace and client counts,
-//! the schedule and telegram rows when the host reports them, the
-//! unresponsive note, the entry path, and the build trio. This module
+//! the schedule row when the host reports it, the unresponsive note,
+//! the entry path, and the build trio. This module
 //! prints those lines through its glyph palette, appends one blank line
 //! and this client's `client:` line, and decides nothing else — each
 //! client types its own identity, never shared code. The wire action

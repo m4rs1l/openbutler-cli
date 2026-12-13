@@ -117,12 +117,6 @@ async fn serve_behavior(connections: usize, refuse_auth: bool) -> (SocketAddr, S
                                     "workspaceCount": 3,
                                     "connectedClients": 2,
                                     "schedules": 0,
-                                    "telegram": {
-                                        "state": "disabled",
-                                        "paired": false,
-                                        "username": null,
-                                        "error": null
-                                    },
                                     "lines": [{ "tone": "plain", "text": "host line" }]
                                 }),
                             ),
