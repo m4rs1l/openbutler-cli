@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The daemon's answer. `label`/`summary`/`days` ride through untouched
 /// for `--json` (the source envelope); `lines` is what a plain run
@@ -42,7 +43,7 @@ pub async fn run(
         fields.push(("model", Value::from(model.clone())));
     }
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result = super::daemon::call_fields(&mut client, "usage.report", fields).await?;
+    let result = call_fields(&mut client, "usage.report", fields).await?;
     let report: Report = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "usage report",
         source,

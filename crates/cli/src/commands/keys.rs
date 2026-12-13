@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 use crate::commands::terminal::{StdTerm, Term, ask_keys, confirm};
 use crate::ui;
 
@@ -77,7 +78,7 @@ pub async fn run_with(
                 return Ok(ui::info("Nothing added."));
             };
             let mut client = crate::client::Client::connect(data_dir).await?;
-            let result = super::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "keys.add",
                 vec![("provider", json!(provider)), ("keys", json!(keys))],
@@ -94,8 +95,7 @@ pub async fn run_with(
             // One connection for both the count and the write: the view is
             // consistent and the fake daemon serves one client.
             let mut client = crate::client::Client::connect(data_dir).await?;
-            let listing_result =
-                super::daemon::call_fields(&mut client, "keys.list", Vec::new()).await?;
+            let listing_result = call_fields(&mut client, "keys.list", Vec::new()).await?;
             let listing: Listing =
                 serde_json::from_value(listing_result).map_err(|source| CliError::Decode {
                     action: "keys list",
@@ -121,7 +121,7 @@ pub async fn run_with(
                     return Ok(ui::info("Cancelled. Nothing was written."));
                 }
             }
-            let result = super::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "keys.remove",
                 vec![("provider", json!(provider))],

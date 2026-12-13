@@ -18,6 +18,7 @@ use openbutler_protocol::{DaemonRequest, DaemonResponse, ScreenLine};
 use serde_json::Value;
 
 use crate::BackupCommand;
+use crate::commands::rpc::call_fields;
 use crate::{CliError, ui};
 
 /// Runs one backup verb and renders the host's own screen.
@@ -78,7 +79,7 @@ async fn print_lines(
     fields: Vec<(&str, Value)>,
 ) -> Result<String, CliError> {
     let mut client = crate::commands::target::connect_for(data_dir, action).await?;
-    let result = crate::commands::daemon::call_fields(&mut client, action, fields).await?;
+    let result = call_fields(&mut client, action, fields).await?;
     let lines: Vec<ScreenLine> = result
         .get("lines")
         .cloned()

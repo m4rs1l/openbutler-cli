@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 use crate::client::Client;
-use crate::commands::daemon::call_fields;
+use crate::commands::rpc::call_fields;
 use crate::commands::terminal::{StdTerm, Term, confirm, input, select};
 use crate::ui;
 

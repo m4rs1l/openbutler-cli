@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The host's answer: the finished screen plus the counts it printed.
 #[derive(Deserialize)]
@@ -35,7 +36,7 @@ pub async fn list(
         fields.push(("limit", serde_json::Value::from(limit)));
     }
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result = super::daemon::call_fields(&mut client, "catalog.listToolModels", fields).await?;
+    let result = call_fields(&mut client, "catalog.listToolModels", fields).await?;
     let list: ModelList = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "catalog.listToolModels",
         source,

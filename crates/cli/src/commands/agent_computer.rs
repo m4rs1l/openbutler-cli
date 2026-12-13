@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The host's answer: the finished lines.
 #[derive(Deserialize)]
@@ -27,7 +28,7 @@ pub async fn run(data_dir: &Path, op: Option<String>) -> Result<String, CliError
         None => crate::commands::info::run(data_dir, false).await,
         Some(op) => {
             let mut client = crate::client::Client::connect(data_dir).await?;
-            let result = crate::commands::daemon::call_fields(
+            let result = call_fields(
                 &mut client,
                 "settings.set-agent-computer",
                 vec![("op", Value::String(op))],

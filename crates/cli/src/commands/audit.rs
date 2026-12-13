@@ -17,6 +17,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The parsed `openbutler audit` arguments.
 pub struct Args {
@@ -41,7 +42,7 @@ pub struct Args {
 pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
     let mut client = crate::commands::target::connect_for(data_dir, "audit.query").await?;
     let fields = query_fields(&args);
-    let result = crate::commands::daemon::call_fields(&mut client, "audit.query", fields).await?;
+    let result = call_fields(&mut client, "audit.query", fields).await?;
     let records = result
         .get("records")
         .and_then(Value::as_array)

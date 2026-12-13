@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::CliError;
+use crate::commands::rpc::call_fields;
 
 /// The host's answer: the finished lines.
 #[derive(Deserialize)]
@@ -48,8 +49,7 @@ pub async fn run(
     }
 
     let mut client = crate::client::Client::connect(data_dir).await?;
-    let result =
-        crate::commands::daemon::call_fields(&mut client, "permissions.manage", fields).await?;
+    let result = call_fields(&mut client, "permissions.manage", fields).await?;
     let report: PermissionsReport =
         serde_json::from_value(result).map_err(|source| CliError::Decode {
             action: "permissions.manage",
