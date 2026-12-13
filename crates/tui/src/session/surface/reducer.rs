@@ -82,9 +82,13 @@ impl Surface {
             }
             DaemonEvent::Patch { version, patch } => {
                 self.check(*version)?;
-                let head = head_of(&patch.session);
                 let mut changes = Vec::new();
-                if self.head.as_ref() != Some(&head) {
+                if !self
+                    .head
+                    .as_ref()
+                    .is_some_and(|cached| head_matches(cached, &patch.session))
+                {
+                    let head = head_of(&patch.session);
                     self.head = Some(head.clone());
                     changes.push(Change::Head(head));
                 }
@@ -160,8 +164,12 @@ impl Surface {
                         }
                     }
                 }
-                let run = RunView::of(&patch.run);
-                if self.run.as_ref() != Some(&run) {
+                if !self
+                    .run
+                    .as_ref()
+                    .is_some_and(|cached| run_matches(cached, &patch.run))
+                {
+                    let run = RunView::of(&patch.run);
                     self.run = Some(run.clone());
                     changes.push(Change::Run(run));
                 }
@@ -200,6 +208,66 @@ impl Surface {
             })
         }
     }
+}
+
+/// Whether `meta` still describes `head`, field for field, without
+/// building the clone `head_of` would allocate. The host repeats the
+/// whole session meta in every patch, so this is the common case.
+fn head_matches(head: &Head, meta: &SessionMeta) -> bool {
+    head.id == meta.id
+        && head.title == meta.title
+        && head.model == meta.model_id
+        && head.provider == meta.provider_id
+        && head.reasoning == meta.reasoning
+        && head.context_tokens == meta.context_tokens.or(meta.context_estimate_tokens)
+        && head.context_window == meta.context_window_tokens
+}
+
+/// Whether `run` still describes `cached`, without building the
+/// clone `RunView::of` would allocate (the approval input map and the
+/// question options included). The host repeats the whole run state
+/// in every patch, so this is the common case.
+fn run_matches(cached: &RunView, run: &RunState) -> bool {
+    if cached.busy != run.busy
+        || cached.queued != run.queued_message_count
+        || cached.save_error != run.session_save_error
+    {
+        return false;
+    }
+    let approval_matches = match (&cached.approval, &run.pending_approval) {
+        (None, None) => true,
+        (Some(approval), Some(request)) => {
+            approval.id
+                == run
+                    .pending_approval_id
+                    .as_deref()
+                    .unwrap_or(&request.request_id)
+                && approval.tool == request.name
+                && approval.title == request.title
+                && approval.command.as_deref()
+                    == request
+                        .input
+                        .get("command")
+                        .and_then(serde_json::Value::as_str)
+                && approval.reason == request.gate_reason
+                && if request.input.is_empty() {
+                    approval.input.is_none()
+                } else {
+                    matches!(&approval.input, Some(serde_json::Value::Object(map)) if *map == request.input)
+                }
+        }
+        _ => false,
+    };
+    let question_matches = match (&cached.question, &run.pending_question) {
+        (None, None) => true,
+        (Some(question), Some(pending)) => {
+            question.id == pending.id
+                && question.text == pending.question
+                && question.options.as_slice() == pending.options.as_deref().unwrap_or_default()
+        }
+        _ => false,
+    };
+    approval_matches && question_matches
 }
 
 fn head_of(meta: &SessionMeta) -> Head {

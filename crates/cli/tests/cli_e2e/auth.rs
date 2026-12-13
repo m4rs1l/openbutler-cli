@@ -388,7 +388,7 @@ async fn reauth_without_a_target_signs_in_over_the_pipe() {
     };
 
     let mut prompt = ScriptedPrompt(vec!["the-password".to_owned()]);
-    let mut client = commands::signin::open_with(&dir, &mut prompt)
+    let mut client = commands::session::open_with(&dir, &mut prompt)
         .await
         .expect("the pipe reauth signs in");
     let stored = remote::load_session(&dir)

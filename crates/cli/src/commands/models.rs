@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the finished screen plus the counts it printed.
 #[derive(Deserialize)]
@@ -24,6 +25,7 @@ pub async fn list(
     provider: Option<String>,
     filter: Option<String>,
     limit: Option<u32>,
+    ensure: &dyn EnsureDaemon,
 ) -> Result<String, CliError> {
     let mut fields: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(provider) = provider {
@@ -35,7 +37,8 @@ pub async fn list(
     if let Some(limit) = limit {
         fields.push(("limit", serde_json::Value::from(limit)));
     }
-    let mut client = crate::client::Client::connect(data_dir).await?;
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "catalog.listToolModels", ensure).await?;
     let result = call_fields(&mut client, "catalog.listToolModels", fields).await?;
     let list: ModelList = serde_json::from_value(result).map_err(|source| CliError::Decode {
         action: "catalog.listToolModels",

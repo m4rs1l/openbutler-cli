@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Embedder-facing surfaces: command handlers that dial through the
+  session gate now take an `EnsureDaemon` port parameter
+  (`execute()` keeps its signature as a wrapper),
+  `SecretPrompt` now requires `Send`, and `commands::target` /
+  `commands::signin` moved to `commands::session` (the
+  `openbutler_cli::client` / `::remote` re-exports are gone;
+  name `openbutler_client` directly).
+
 ## [0.0.24] - 2026-12-11
 
 ### Added

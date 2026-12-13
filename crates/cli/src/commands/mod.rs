@@ -25,12 +25,11 @@ pub mod permissions;
 pub mod prompt;
 pub mod rpc;
 pub mod run;
-pub mod signin;
+pub mod session;
 
 pub mod sessions;
 pub mod setup;
 pub mod skills;
-pub mod target;
 pub mod terminal;
 pub mod usage;
 pub mod user;

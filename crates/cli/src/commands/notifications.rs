@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The parsed `openbutler notifications` arguments, handed over as one value.
 pub struct Args {
@@ -41,8 +42,13 @@ pub enum Action {
 /// Lists the inbox or marks it read, always through the host's actions.
 /// The connection rule decides where the inbox lives: the registered
 /// backend, or this machine's host (brought up when absent).
-pub async fn run(data_dir: &Path, args: Args) -> Result<String, CliError> {
-    let mut client = crate::commands::target::connect_for(data_dir, "notifications.list").await?;
+pub async fn run(
+    data_dir: &Path,
+    args: Args,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut client =
+        crate::commands::session::connect_for(data_dir, "notifications.list", ensure).await?;
 
     match args.action {
         Some(Action::Read { id, all }) => {

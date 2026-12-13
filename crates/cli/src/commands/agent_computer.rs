@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::CliError;
 use crate::commands::rpc::call_fields;
+use crate::commands::session::EnsureDaemon;
 
 /// The host's answer: the finished lines.
 #[derive(Deserialize)]
@@ -23,11 +24,20 @@ struct AgentComputerReport {
 }
 
 /// Runs the command and prints the host's screen.
-pub async fn run(data_dir: &Path, op: Option<String>) -> Result<String, CliError> {
+pub async fn run(
+    data_dir: &Path,
+    op: Option<String>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
     match op {
         None => crate::commands::info::run(data_dir, false).await,
         Some(op) => {
-            let mut client = crate::client::Client::connect(data_dir).await?;
+            let mut client = crate::commands::session::connect_for(
+                data_dir,
+                "settings.set-agent-computer",
+                ensure,
+            )
+            .await?;
             let result = call_fields(
                 &mut client,
                 "settings.set-agent-computer",
