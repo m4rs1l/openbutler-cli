@@ -7,7 +7,9 @@
   & $env:TEMP\openbutler-install.ps1 [-Version <x.y.z>] [-Prefix <dir>] [-NoModifyPath] [-Quiet]
 
   The client needs a host; install openbutlerd from m4rs1l/openbutler-daemon
-  into the same prefix, and the client finds it beside itself.
+  into the same prefix, and the client finds it beside itself. The
+  executor binary bundled in this archive lands in the same bin
+  directory (never downgrading a newer installed copy).
 #>
 [CmdletBinding()]
 param(
@@ -20,6 +22,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $App = "openbutler"
+$Executor = "openbutler-executor"
 $Repo = if ($env:OPENBUTLER_CLI_REPO) { $env:OPENBUTLER_CLI_REPO } else { "m4rs1l/openbutler-cli" }
 $Root = if ($Prefix) { $Prefix } elseif ($env:OPENBUTLER_INSTALL_DIR) { $env:OPENBUTLER_INSTALL_DIR } else { Join-Path $env:USERPROFILE ".openbutler" }
 $Bin = Join-Path $Root "bin"
@@ -82,7 +85,7 @@ function Download([string]$Url, [string]$Path, [string]$Name) {
 if (-not $Version) { $Version = Get-LatestVersion } else { $Version = $Version -replace '^v', '' }
 $Asset = "$App-$Version-windows-amd64.zip"
 
-if ((Test-Path $Marker) -and (Test-Path (Join-Path $Bin "$App.exe"))) {
+if ((Test-Path $Marker) -and (Test-Path (Join-Path $Bin "$App.exe")) -and (Test-Path (Join-Path $Bin "$Executor.exe"))) {
     $installed = (Get-Content $Marker | Where-Object { $_ -like "version=*" } | Select-Object -First 1) -replace '^version=', ''
     if ($installed -eq $Version) {
         Say "$App $Version is already installed at $(Join-Path $Bin "$App.exe"); nothing to do."
@@ -97,6 +100,14 @@ $running = @(Get-Process -Name $App -ErrorAction SilentlyContinue | Where-Object
 })
 if ($running.Count -gt 0) {
     Die "$App is running from this prefix (pid $($running[0].Id)); stop it first, then run this installer again."
+}
+$executorRunning = @(Get-Process -Name $Executor -ErrorAction SilentlyContinue | Where-Object {
+    $path = $null
+    try { $path = $_.Path } catch { }
+    $path -and $path.StartsWith($Bin, [StringComparison]::OrdinalIgnoreCase)
+})
+if ($executorRunning.Count -gt 0) {
+    Die "$Executor is running from this prefix (pid $($executorRunning[0].Id)); stop it first (openbutler executor stop), then run this installer again."
 }
 
 $base = "https://github.com/$Repo/releases/download/v$Version"
@@ -121,10 +132,31 @@ try {
 
     New-Item -ItemType Directory -Force -Path $Bin | Out-Null
     Copy-Item (Join-Path $stage "$App.exe") (Join-Path $Bin "$App.exe") -Force
+    # Executor provisioning (packaging spec section 3): install when
+    # absent or older than the bundle, keep when equal or newer — an
+    # installer never downgrades the machine's executor.
+    $stagedExecutor = Join-Path $stage "$Executor.exe"
+    $installedExecutor = Join-Path $Bin "$Executor.exe"
+    $installExecutor = $true
+    if (Test-Path $installedExecutor) {
+        $stagedVer = (((& $stagedExecutor --version 2>&1 | Out-String).Trim()) -split '\s+')[-1]
+        $installedVer = (((& $installedExecutor --version 2>&1 | Out-String).Trim()) -split '\s+')[-1]
+        try {
+            if ([version]$installedVer -ge [version]$stagedVer) {
+                $installExecutor = $false
+                Say "keeping installed executor $installedVer (bundle has $stagedVer)"
+            }
+        } catch { $installExecutor = $false; Say "keeping installed executor (its version could not be compared)" }
+    }
+    if ($installExecutor) { Copy-Item $stagedExecutor $installedExecutor -Force }
 
     $reported = (& (Join-Path $Bin "$App.exe") --version 2>&1 | Out-String).Trim()
     if ($reported -notmatch (" " + [regex]::Escape($Version) + " ")) {
         Die "the installed binary does not report $Version (it said: $reported)."
+    }
+    $reportedExecutor = (& (Join-Path $Bin "$Executor.exe") --version 2>&1 | Out-String).Trim()
+    if ($reportedExecutor -notmatch [regex]::Escape($Executor)) {
+        Die "the installed executor does not run (it said: $reportedExecutor)."
     }
 
     @(

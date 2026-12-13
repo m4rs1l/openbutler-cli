@@ -10,11 +10,14 @@
 #   --quiet             no progress bar, no decoration
 #
 # The client needs a host; install openbutlerd from m4rs1l/openbutler-daemon
-# into the same prefix, and the client finds it beside itself.
+# into the same prefix, and the client finds it beside itself. The
+# executor binary bundled in this archive lands in the same bin
+# directory (never downgrading a newer installed copy).
 
 set -eu
 
 APP="openbutler"
+EXECUTOR="openbutler-executor"
 REPO="${OPENBUTLER_CLI_REPO:-m4rs1l/openbutler-cli}"
 ROOT="${OPENBUTLER_INSTALL_DIR:-$HOME/.openbutler}"
 BIN="$ROOT/bin"
@@ -80,7 +83,7 @@ fi
 
 asset="$APP-$version-$asset_arch.tar.gz"
 
-if [ -f "$MARKER" ] && [ -x "$BIN/$APP" ]; then
+if [ -f "$MARKER" ] && [ -x "$BIN/$APP" ] && [ -x "$BIN/$EXECUTOR" ]; then
   installed="$(sed -n 's/^version=//p' "$MARKER" | head -1)"
   if [ "$installed" = "$version" ]; then
     say "$APP $version is already installed at $BIN/$APP; nothing to do."
@@ -134,6 +137,9 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 if command -v pgrep >/dev/null 2>&1 && pgrep -f "^$BIN/$APP( |$)" >/dev/null 2>&1; then
   die "$APP is running from this prefix; stop it first, then run this installer again."
 fi
+if command -v pgrep >/dev/null 2>&1 && pgrep -f "^$BIN/$EXECUTOR( |$)" >/dev/null 2>&1; then
+  die "$EXECUTOR is running from this prefix; stop it first (openbutler executor stop), then run this installer again."
+fi
 
 base="https://github.com/$REPO/releases/download/v$version"
 download "$base/$asset" "$tmp/$asset"
@@ -157,11 +163,35 @@ tar -xzf "$tmp/$asset" -C "$tmp"
 [ -d "$stage" ] || die "the archive did not contain $APP-$version-$asset_arch."
 
 install -m 0755 "$stage/$APP" "$BIN/$APP"
+# Executor provisioning (packaging spec section 3): install when
+# absent or older than the bundle, keep when equal or newer — an
+# installer never downgrades the machine's executor.
+staged_executor_version="$("$stage/$EXECUTOR" --version 2>/dev/null | awk '{print $NF}')"
+install_executor=yes
+if [ -x "$BIN/$EXECUTOR" ]; then
+  installed_executor_version="$("$BIN/$EXECUTOR" --version 2>/dev/null | awk '{print $NF}')"
+  if [ -n "$installed_executor_version" ] && [ -n "$staged_executor_version" ]; then
+    installed_num="$(printf '%s' "$installed_executor_version" | awk -F. '{printf "%03d%03d%03d", $1, $2, $3}')"
+    staged_num="$(printf '%s' "$staged_executor_version" | awk -F. '{printf "%03d%03d%03d", $1, $2, $3}')"
+    if [ "$installed_num" -ge "$staged_num" ]; then
+      install_executor=no
+      say "keeping installed executor $installed_executor_version (bundle has $staged_executor_version)"
+    fi
+  fi
+fi
+if [ "$install_executor" = yes ]; then
+  install -m 0755 "$stage/$EXECUTOR" "$BIN/$EXECUTOR"
+fi
 
 reported="$("$BIN/$APP" --version 2>/dev/null || true)"
 case "$reported" in
   *" $version "*) ;;
   *) die "the installed binary does not report $version (it said: ${reported:-nothing})." ;;
+esac
+reported_executor="$("$BIN/$EXECUTOR" --version 2>/dev/null || true)"
+case "$reported_executor" in
+  *"$EXECUTOR"*) ;;
+  *) die "the installed executor does not run (it said: ${reported_executor:-nothing})." ;;
 esac
 
 {

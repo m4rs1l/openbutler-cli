@@ -31,6 +31,7 @@ pub struct ClientBackend {
     client: Client,
     binding: String,
     queued: VecDeque<DaemonEvent>,
+    origin_id: String,
 }
 
 impl ClientBackend {
@@ -50,6 +51,7 @@ impl ClientBackend {
                 client,
                 binding: String::new(),
                 queued: VecDeque::new(),
+                origin_id: crate::machine_id::machine_id(data_dir),
             }),
             Err(ClientError::Unreachable { .. }) if !registered => Err(ClientError::Backend(
                 "This client has no host registered yet. Run `openbutler connect <address> <user>` \
@@ -74,6 +76,7 @@ impl ClientBackend {
             client,
             queued,
             binding: _,
+            origin_id: _,
         } = self;
         let response = client
             .call_with_events(request, |event| queued.push_back(event))
@@ -88,6 +91,21 @@ impl ClientBackend {
         DaemonRequest::new(Uuid::new_v4().to_string(), action)
             .with("bindingKey", json!(self.binding))
     }
+
+    /// The attach request: the chat vocabulary plus this machine's
+    /// origin id, so a workspace selected here stamps this machine
+    /// as its origin on the host.
+    fn attach_request(session: Option<&str>, origin_id: &str) -> DaemonRequest {
+        let request = match session {
+            Some(id) => DaemonRequest::new(Uuid::new_v4().to_string(), "attach")
+                .with("clientKind", json!("terminal"))
+                .with("chatSessionId", json!(id)),
+            None => DaemonRequest::new(Uuid::new_v4().to_string(), "attach")
+                .with("clientKind", json!("terminal"))
+                .with("newChatSession", json!(true)),
+        };
+        request.with("originId", json!(origin_id))
+    }
 }
 
 impl Backend for ClientBackend {
@@ -97,18 +115,12 @@ impl Backend for ClientBackend {
         // The host names the two ways to bind in one vocabulary: `chatSessionId`
         // resumes a chat, `newChatSession` starts one. Sending both would be a
         // request the host must guess about.
-        let request = match session {
-            Some(id) => DaemonRequest::new(Uuid::new_v4().to_string(), "attach")
-                .with("clientKind", json!("terminal"))
-                .with("chatSessionId", json!(id)),
-            None => DaemonRequest::new(Uuid::new_v4().to_string(), "attach")
-                .with("clientKind", json!("terminal"))
-                .with("newChatSession", json!(true)),
-        };
+        let request = Self::attach_request(session, &self.origin_id);
         let Self {
             client,
             queued,
             binding,
+            origin_id: _,
         } = self;
         let response = client
             .call_with_events(&request, |event| queued.push_back(event))
@@ -194,6 +206,7 @@ impl Backend for ClientBackend {
             client,
             queued,
             binding: _,
+            origin_id: _,
         } = self;
         let response = client
             .call_with_events(&request, |event| queued.push_back(event))
@@ -286,5 +299,15 @@ mod tests {
         assert!(message.contains("different build"), "{message}");
         assert!(message.contains("attach"), "{message}");
         assert!(message.contains("missing field"), "{message}");
+    }
+
+    #[test]
+    fn attach_request_carries_the_origin_id() {
+        let fresh = ClientBackend::attach_request(None, "machine-abc");
+        assert_eq!(fresh.payload.get("originId"), Some(&json!("machine-abc")));
+        assert_eq!(fresh.payload.get("newChatSession"), Some(&json!(true)));
+        let resumed = ClientBackend::attach_request(Some("ses-1"), "machine-abc");
+        assert_eq!(resumed.payload.get("originId"), Some(&json!("machine-abc")));
+        assert_eq!(resumed.payload.get("chatSessionId"), Some(&json!("ses-1")));
     }
 }
