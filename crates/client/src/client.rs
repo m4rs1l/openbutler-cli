@@ -550,6 +550,8 @@ pub fn parse_address(spec: &str) -> Result<(String, u16), ClientError> {
     };
     let host = normalize_host(raw_host);
     if host.is_empty()
+        || host.contains('[')
+        || host.contains(']')
         || port_text.is_empty()
         || port_text.len() > 5
         || !port_text.bytes().all(|byte| byte.is_ascii_digit())
@@ -707,6 +709,11 @@ mod tests {
             ("127.0.0.1".to_owned(), 8317)
         );
         assert!(parse_address("[]:8317").is_err());
+        // Unbalanced brackets are a malformed address, not a host a
+        // later dial should discover for itself.
+        assert!(parse_address("[::1:8317").is_err());
+        assert!(parse_address("host]:8317").is_err());
+        assert!(parse_address("[::1").is_err());
     }
 
     #[test]
