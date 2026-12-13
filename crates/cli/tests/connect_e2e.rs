@@ -507,7 +507,10 @@ async fn connect_without_a_username_only_registers() {
 #[tokio::test]
 async fn login_stores_the_session_and_the_account() {
     let dir = unique_dir("login-cmd");
-    let (addr, seen) = serve(3).await;
+    // The budget carries one spare connection: a successful login
+    // best-effort starts the local executor, which dials this host
+    // with its hello before the repeat-sign-in check runs.
+    let (addr, seen) = serve(6).await;
     connect::run(
         &dir,
         Some(addr.to_string()),

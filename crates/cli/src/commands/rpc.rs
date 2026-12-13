@@ -377,7 +377,14 @@ mod tests {
             ),
             (".call(", &[]),
             ("call_with_events", &["commands/run.rs", "backend.rs"]),
-            ("DaemonRequest::new(", &["commands/logout.rs", "backend.rs"]),
+            (
+                "DaemonRequest::new(",
+                &[
+                    "commands/logout.rs",
+                    "backend.rs",
+                    "commands/daemon/wire.rs",
+                ],
+            ),
         ];
         let mut violations = Vec::new();
         for entry in walk(&src, &mut Vec::new()) {
@@ -411,10 +418,10 @@ mod tests {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let src = manifest.join("src");
         let rules: &[(&str, &[&str])] = &[
-            ("println!(", &["lib.rs", "commands/terminal.rs"]),
+            ("println!(", &["app.rs", "commands/terminal.rs"]),
             (
                 "print!(",
-                &["lib.rs", "commands/terminal.rs", "uninstall.rs"],
+                &["app.rs", "commands/terminal.rs", "uninstall.rs"],
             ),
             (
                 "stdin()",
