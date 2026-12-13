@@ -13,18 +13,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::CliError;
-use crate::commands::connect::{SecretPrompt, TerminalPrompt};
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt};
+
+pub use super::prompt::USER_TTY_REFUSAL as TTY_REFUSAL;
+pub use super::prompt::{MISMATCH, NO_STDIN_PASSWORD, collect_password, read_password_line};
 use crate::commands::rpc::call_fields;
-
-/// Refusal when there is no terminal to prompt on and no password was piped.
-pub const TTY_REFUSAL: &str = "user add needs an interactive terminal: the password is prompted twice, never passed as an argument. Pipe it with --password-stdin instead.";
-
-/// The two prompts did not agree. Composed here because only the terminal
-/// saw the confirmation.
-pub const MISMATCH: &str = "The two passwords are not the same.";
-
-/// Nothing arrived on standard input.
-pub const NO_STDIN_PASSWORD: &str = "No password arrived on standard input.";
 
 /// The parsed `openbutler user` arguments, handed over as one value.
 pub struct Args {
@@ -192,35 +185,6 @@ async fn send_add(
     )
     .await?;
     host_lines(&result)
-}
-
-/// The two prompts on a terminal, compared before they leave it. Split out
-/// so a test drives it through the trait.
-pub fn collect_password(prompt: &mut dyn SecretPrompt, username: &str) -> Result<String, CliError> {
-    if !prompt.is_interactive() {
-        return Err(CliError::Answer(TTY_REFUSAL.to_owned()));
-    }
-    let password = prompt.ask(&format!("Password for {username}: "))?;
-    let repeated = prompt.ask(&format!("Repeat the password for {username}: "))?;
-    if password != repeated {
-        return Err(CliError::Answer(MISMATCH.to_owned()));
-    }
-    Ok(password)
-}
-
-/// The first line of `source`, so a caller without a terminal can
-/// provision an account. Only the line ending is trimmed: a password may
-/// contain spaces.
-pub fn read_password_line(source: &mut dyn BufRead) -> Result<String, CliError> {
-    let mut line = String::new();
-    source
-        .read_line(&mut line)
-        .map_err(|error| CliError::Answer(format!("Reading the password failed: {error}")))?;
-    let password = line.trim_end_matches(['\r', '\n']);
-    if password.is_empty() {
-        return Err(CliError::Answer(NO_STDIN_PASSWORD.to_owned()));
-    }
-    Ok(password.to_owned())
 }
 
 /// The host's composed lines, verbatim — the client prints the sentences

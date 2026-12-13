@@ -36,8 +36,7 @@ use crate::client::Client;
 pub use super::terminal::{StdTerm, Term, ask_keys, confirm};
 pub(crate) use super::terminal::{input, select};
 
-/// The refusal when stdin is not a terminal (the source's guard).
-pub const TTY_REFUSAL: &str = "setup needs an interactive terminal. Run it from a real terminal, or edit settings.yaml directly.";
+pub use super::prompt::SETUP_TTY_REFUSAL as TTY_REFUSAL;
 
 /// Runs the wizard on the real terminal and saves through the daemon.
 pub async fn run(data_dir: &Path) -> Result<(), CliError> {

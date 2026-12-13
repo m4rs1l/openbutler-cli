@@ -16,7 +16,7 @@ use openbutler_client::{Client, ClientError, format_address};
 use openbutler_protocol::SESSION_REFUSED;
 
 use crate::CliError;
-use crate::commands::connect::SecretPrompt;
+use crate::commands::prompt::{SecretPrompt, TerminalPrompt, stamp};
 
 /// Whether an error means "this client should sign in again" rather than
 /// "something is broken": the session is refused, or there is no session
@@ -33,7 +33,7 @@ pub fn is_reauthable(error: &ClientError) -> bool {
 /// is one, a transparent sign-in when a terminal is attached, otherwise
 /// the host's own refusal.
 pub async fn open(data_dir: &Path) -> Result<Client, CliError> {
-    open_with(data_dir, &mut crate::commands::connect::TerminalPrompt).await
+    open_with(data_dir, &mut TerminalPrompt).await
 }
 
 /// [`open`] with the prompt handed in, so a test drives the sign-in path
@@ -89,10 +89,7 @@ async fn reauth(data_dir: &Path, prompt: &mut dyn SecretPrompt) -> Result<Client
     .map_err(CliError::Backend)?;
     remote::save_account(
         data_dir,
-        &openbutler_protocol::AccountFile::new(
-            &account.username,
-            crate::commands::connect::stamp(),
-        ),
+        &openbutler_protocol::AccountFile::new(&account.username, stamp()),
     )
     .map_err(CliError::Backend)?;
     Ok(client)
