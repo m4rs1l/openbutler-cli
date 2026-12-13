@@ -60,7 +60,8 @@ pub async fn run(
     // A fresh chat: the daemon opens the draft and hands out the binding.
     let attach = DaemonRequest::new(uuid::Uuid::new_v4().to_string(), "attach")
         .with("clientKind", json!("terminal"))
-        .with("newChatSession", json!(true));
+        .with("newChatSession", json!(true))
+        .with("originId", json!(crate::machine_id::machine_id(data_dir)));
     let attach_value = ask(&mut client, attach).await?;
     let attach: AttachResult =
         serde_json::from_value(attach_value).map_err(|source| CliError::Decode {

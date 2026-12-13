@@ -66,7 +66,7 @@ pub fn daemon_capability(sub: &str) -> Option<&'static str> {
 pub fn executor_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "status" => Some("status.read"),
-        "start" | "stop" => Some("host.manage"),
+        "start" | "stop" | "enable" | "disable" | "update" => Some("host.manage"),
         _ => None,
     }
 }

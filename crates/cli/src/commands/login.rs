@@ -42,8 +42,45 @@ pub async fn run(
 
 /// [`run`] with the piped-password source and the prompt handed in, so a
 /// test drives both password paths without the process stdin (the product
-/// passes the real stdin; `connect` follows the same split).
+/// passes the real stdin; `connect` follows the same split). On a
+/// successful sign-in the executor ensure appends its own sentence:
+/// starting the serve is best-effort and never fails the login.
 pub async fn run_with_source(
+    data_dir: &Path,
+    username: Option<String>,
+    password_stdin: bool,
+    source: &mut dyn std::io::BufRead,
+    prompt: &mut dyn SecretPrompt,
+) -> Result<String, CliError> {
+    let line = run_signed_in(data_dir, username, password_stdin, source, prompt).await?;
+    Ok(format!(
+        "{line}\n{}",
+        ensure_executor_started(data_dir).await
+    ))
+}
+
+/// Best-effort executor start after sign-in, as one reported sentence:
+/// a missing binary or a down door is stated, never fatal. An
+/// already-running serve is a success sentence, not a failure.
+pub(crate) async fn ensure_executor_started(data_dir: &Path) -> String {
+    ensure_executor_started_with(data_dir, None).await
+}
+
+async fn ensure_executor_started_with(data_dir: &Path, exe: Option<&Path>) -> String {
+    match super::executor::start_with(data_dir, exe).await {
+        Ok(sentence) => sentence,
+        Err(error) => {
+            let text = error.to_string();
+            if text.contains("Background executor running") {
+                text
+            } else {
+                format!("Executor not started: {text}")
+            }
+        }
+    }
+}
+
+async fn run_signed_in(
     data_dir: &Path,
     username: Option<String>,
     password_stdin: bool,

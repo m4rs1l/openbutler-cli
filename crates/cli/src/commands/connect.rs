@@ -160,7 +160,12 @@ pub async fn run_with_source(
 
     // The host's own identity line: the connection just signed in, so
     // whoami states it - composed by the host, never recomposed here.
-    super::whoami_line(&mut client).await
+    // The executor ensure appends its own sentence, like login.
+    let line = super::whoami_line(&mut client).await?;
+    Ok(format!(
+        "{line}\n{}",
+        super::login::ensure_executor_started(data_dir).await
+    ))
 }
 
 /// The client's own name for itself, sent as the `device` label. It is a
