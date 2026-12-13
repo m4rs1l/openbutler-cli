@@ -7,15 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Help visibility: `config` no longer hides itself when only its
+  `update` switch is gated away. Its bare screen is gated on
+  `status.read` at the root, so a key holder who lacks
+  `settings.manage` still sees `config` (without the switch) in
+  help, instead of losing the row entirely.
+
 ### Changed
 
 - Embedder-facing surfaces: command handlers that dial through the
   session gate now take an `EnsureDaemon` port parameter
   (`execute()` keeps its signature as a wrapper),
   `SecretPrompt` now requires `Send`, and `commands::target` /
-  `commands::signin` moved to `commands::session` (the
-  `openbutler_cli::client` / `::remote` re-exports are gone;
-  name `openbutler_client` directly).
+  `commands::signin` moved to `commands::session`.
 
 ## [0.0.24] - 2026-12-11
 
