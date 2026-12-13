@@ -281,6 +281,14 @@ async fn mcp_list_prints_the_hosts_screen() {
                 .and_then(serde_json::Value::as_str),
             Some("list")
         );
+        assert_eq!(
+            request
+                .payload
+                .get("account")
+                .and_then(serde_json::Value::as_str),
+            Some("alice"),
+            "the named account rides the call"
+        );
         success(
             request,
             json!({
@@ -296,7 +304,9 @@ async fn mcp_list_prints_the_hosts_screen() {
 
     let text = execute(
         Command::Mcp {
-            action: Some("list".to_owned()),
+            command: Some(McpCommand::List {
+                account: Some("alice".to_owned()),
+            }),
         },
         &dir,
     )
@@ -310,48 +320,133 @@ async fn mcp_list_prints_the_hosts_screen() {
 }
 
 #[tokio::test]
-async fn mcp_without_a_terminal_lists_and_says_so() {
-    let dir = unique_dir("mcp-notty");
+async fn mcp_add_posts_the_stdio_shape_and_prints_the_host_line() {
+    let dir = unique_dir("mcp-add-stdio");
     let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "mcp.manage");
+        assert_eq!(request.payload["command"], "add");
+        assert_eq!(request.payload["account"], "alice");
+        assert_eq!(request.payload["serverId"], "acme");
+        assert_eq!(
+            request.payload["server"],
+            json!({
+                "transport": "stdio",
+                "command": "npx",
+                "args": ["-y", "server"],
+                "env": { "TOKEN": "HOST_TOKEN" },
+                "cwd": "/tmp/work"
+            })
+        );
         success(
             request,
             json!({
-                "servers": [],
-                "lines": [{ "tone": "info", "text": "No MCP servers configured." }]
+                "id": "acme",
+                "lines": [{ "tone": "success", "text": "Saved MCP server acme. OpenButler will ask before connecting at session start." }]
             }),
         )
     });
     let _server = serve(&dir, responder);
 
-    // The test process has no terminal on stdin, so add degrades to the
-    // source's read-only path plus its hint.
     let text = execute(
         Command::Mcp {
-            action: Some("add".to_owned()),
+            command: Some(McpCommand::Add {
+                id: "acme".to_owned(),
+                account: Some("alice".to_owned()),
+                command: Some("npx".to_owned()),
+                args: vec!["-y".to_owned(), "server".to_owned()],
+                env: vec!["TOKEN=HOST_TOKEN".to_owned()],
+                cwd: Some("/tmp/work".to_owned()),
+                url: None,
+                transport: None,
+                headers: Vec::new(),
+            }),
         },
         &dir,
     )
     .await
     .unwrap();
-    assert!(text.contains("No MCP servers configured."), "{text:?}");
-    assert!(
-        text.ends_with("Use an interactive terminal with openbutler mcp to add or remove servers."),
-        "{text:?}"
+    assert_eq!(
+        text,
+        "\u{2714} Saved MCP server acme. OpenButler will ask before connecting at session start."
     );
 }
 
 #[tokio::test]
-async fn mcp_refuses_an_unknown_subcommand() {
-    let dir = unique_dir("mcp-usage");
-    let error = execute(
+async fn mcp_add_posts_the_http_shape() {
+    let dir = unique_dir("mcp-add-http");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "mcp.manage");
+        assert_eq!(request.payload["command"], "add");
+        assert_eq!(
+            request.payload["server"],
+            json!({
+                "transport": "sse",
+                "url": "https://h/mcp",
+                "headers": { "Authorization": "HOST_AUTH" }
+            })
+        );
+        success(
+            request,
+            json!({
+                "id": "remote1",
+                "lines": [{ "tone": "success", "text": "Saved MCP server remote1. OpenButler will ask before connecting at session start." }]
+            }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
         Command::Mcp {
-            action: Some("frobnicate".to_owned()),
+            command: Some(McpCommand::Add {
+                id: "remote1".to_owned(),
+                account: None,
+                command: None,
+                args: Vec::new(),
+                env: Vec::new(),
+                cwd: None,
+                url: Some("https://h/mcp".to_owned()),
+                transport: Some("sse".to_owned()),
+                headers: vec!["Authorization=HOST_AUTH".to_owned()],
+            }),
         },
         &dir,
     )
     .await
-    .expect_err("a refusal");
-    assert_eq!(error.to_string(), "Usage: openbutler mcp [list|add|remove]");
+    .unwrap();
+    assert!(text.contains("Saved MCP server remote1."), "{text:?}");
+}
+
+#[tokio::test]
+async fn mcp_remove_posts_id_and_account() {
+    let dir = unique_dir("mcp-remove");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "mcp.manage");
+        assert_eq!(request.payload["command"], "remove");
+        assert_eq!(request.payload["serverId"], "acme");
+        assert_eq!(request.payload["account"], "alice");
+        success(
+            request,
+            json!({
+                "id": "acme",
+                "removed": true,
+                "lines": [{ "tone": "success", "text": "Removed MCP server acme." }]
+            }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Mcp {
+            command: Some(McpCommand::Remove {
+                id: "acme".to_owned(),
+                account: Some("alice".to_owned()),
+            }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "\u{2714} Removed MCP server acme.");
 }
 
 // --- user add ---------------------------------------------------------------

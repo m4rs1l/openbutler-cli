@@ -3,8 +3,8 @@
 
 use crate::args::Command;
 use crate::args::{
-    ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand, ModelsCommand,
-    NotificationsCommand, OnOff, ProvidersCommand, UserCommand,
+    ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand, McpCommand,
+    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, UserCommand,
 };
 use crate::commands;
 use crate::commands::run;
@@ -253,7 +253,37 @@ pub(crate) async fn execute_with(
             }
         },
 
-        Command::Mcp { action } => commands::mcp::run(data_dir, action, ensure).await,
+        Command::Mcp { command } => {
+            let request = match command {
+                None => commands::mcp::McpRequest::List { account: None },
+                Some(McpCommand::List { account }) => commands::mcp::McpRequest::List { account },
+                Some(McpCommand::Add {
+                    id,
+                    account,
+                    command,
+                    args,
+                    env,
+                    cwd,
+                    url,
+                    transport,
+                    headers,
+                }) => commands::mcp::McpRequest::Add(commands::mcp::AddArgs {
+                    account,
+                    id,
+                    command,
+                    args,
+                    env,
+                    cwd,
+                    url,
+                    transport,
+                    headers,
+                }),
+                Some(McpCommand::Remove { id, account }) => {
+                    commands::mcp::McpRequest::Remove { account, id }
+                }
+            };
+            commands::mcp::run(data_dir, request, ensure).await
+        }
         Command::Config { command } => match command {
             Some(ConfigCommand::Update { state }) => {
                 commands::config::set_update(data_dir, matches!(state, OnOff::On)).await

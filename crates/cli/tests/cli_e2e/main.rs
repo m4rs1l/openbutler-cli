@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand, UserCommand,
-    commands, execute,
+    McpCommand, ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand,
+    UserCommand, commands, execute,
 };
 use openbutler_client::remote;
 use openbutler_protocol::{

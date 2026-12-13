@@ -43,27 +43,6 @@ pub fn confirm<T: Term + ?Sized>(term: &mut T, message: &str) -> Option<bool> {
     Some(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
-/// A numbered menu (the source's `select`, rendered plain).
-pub(crate) fn select<T: Term>(term: &mut T, message: &str, choices: &[&str]) -> Option<usize> {
-    loop {
-        term.write(message);
-        for (index, choice) in choices.iter().enumerate() {
-            term.write(&format!("{}) {choice}", index + 1));
-        }
-        let answer = term.read_line("Choice: ")?;
-        if let Ok(picked) = answer.trim().parse::<usize>()
-            && (1..=choices.len()).contains(&picked)
-        {
-            return Some(picked - 1);
-        }
-    }
-}
-
-/// One prompt line, trimmed of its newline.
-pub(crate) fn input<T: Term>(term: &mut T, message: &str) -> Option<String> {
-    term.read_line(&format!("{message}: "))
-}
-
 /// The last four characters (the source's `slice(-4)`; API keys are
 /// ASCII in practice, so character and UTF-16 slices agree).
 fn last_four(key: &str) -> String {

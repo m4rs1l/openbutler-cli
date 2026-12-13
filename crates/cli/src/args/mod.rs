@@ -5,8 +5,8 @@ mod command;
 
 pub use command::{
     ActionsCommand, BackupCommand, Command, ConfigCommand, DaemonCommand, DeviceCommand,
-    EventsCommand, ExecutorCommand, KeysCommand, ModelsCommand, NotificationsCommand, OnOff,
-    ProvidersCommand, SessionsCommand, UserCommand,
+    EventsCommand, ExecutorCommand, KeysCommand, McpCommand, ModelsCommand, NotificationsCommand,
+    OnOff, ProvidersCommand, SessionsCommand, UserCommand,
 };
 
 use clap::Parser;
@@ -60,7 +60,7 @@ pub fn identity() -> String {
 #[cfg(test)]
 mod install_tests {
     use super::{
-        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, ModelsCommand,
+        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, McpCommand, ModelsCommand,
         NotificationsCommand, ProvidersCommand, UserCommand,
     };
     use clap::Parser;
@@ -271,6 +271,134 @@ mod install_tests {
             ])
             .is_err(),
             "the pair conflicts with --session"
+        );
+    }
+
+    /// The mcp family parses one-shot shapes only: bare lists, add
+    /// carries its transport inline, and the old interactive verb
+    /// spellings do not survive as strings.
+    #[test]
+    fn mcp_family_parses() {
+        match parse(&["openbutler", "mcp"]).command {
+            Some(Command::Mcp { command: None }) => {}
+            _ => panic!("bare mcp lists"),
+        }
+        match parse(&["openbutler", "mcp", "list", "--account", "alice"]).command {
+            Some(Command::Mcp {
+                command:
+                    Some(McpCommand::List {
+                        account: Some(account),
+                    }),
+            }) => assert_eq!(account, "alice"),
+            _ => panic!("mcp list carries the account"),
+        }
+        match parse(&[
+            "openbutler",
+            "mcp",
+            "add",
+            "acme",
+            "--account",
+            "alice",
+            "--command",
+            "npx",
+            "--arg",
+            "-y",
+            "--arg",
+            "server",
+            "--env",
+            "TOKEN=HOST_TOKEN",
+            "--cwd",
+            "/tmp/work",
+        ])
+        .command
+        {
+            Some(Command::Mcp {
+                command:
+                    Some(McpCommand::Add {
+                        id,
+                        account,
+                        command,
+                        args,
+                        env,
+                        cwd,
+                        url,
+                        ..
+                    }),
+            }) => {
+                assert_eq!(id, "acme");
+                assert_eq!(account.as_deref(), Some("alice"));
+                assert_eq!(command.as_deref(), Some("npx"));
+                assert_eq!(args, ["-y", "server"]);
+                assert_eq!(env, ["TOKEN=HOST_TOKEN"]);
+                assert_eq!(cwd.as_deref(), Some("/tmp/work"));
+                assert!(url.is_none());
+            }
+            _ => panic!("mcp add carries the stdio shape"),
+        }
+        match parse(&[
+            "openbutler",
+            "mcp",
+            "add",
+            "remote1",
+            "--url",
+            "https://h/mcp",
+            "--transport",
+            "sse",
+            "--header",
+            "Authorization=HOST_AUTH",
+        ])
+        .command
+        {
+            Some(Command::Mcp {
+                command:
+                    Some(McpCommand::Add {
+                        url,
+                        transport,
+                        headers,
+                        ..
+                    }),
+            }) => {
+                assert_eq!(url.as_deref(), Some("https://h/mcp"));
+                assert_eq!(transport.as_deref(), Some("sse"));
+                assert_eq!(headers, ["Authorization=HOST_AUTH"]);
+            }
+            _ => panic!("mcp add carries the http shape"),
+        }
+        match parse(&["openbutler", "mcp", "remove", "acme", "--account", "alice"]).command {
+            Some(Command::Mcp {
+                command: Some(McpCommand::Remove { id, account }),
+            }) => {
+                assert_eq!(id, "acme");
+                assert_eq!(account.as_deref(), Some("alice"));
+            }
+            _ => panic!("mcp remove carries id and account"),
+        }
+        // Neither transport is a usage error, and mixing them is too.
+        assert!(
+            Cli::try_parse_from(["openbutler", "mcp", "add", "x"]).is_err(),
+            "add needs --command or --url"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "mcp",
+                "add",
+                "x",
+                "--command",
+                "npx",
+                "--url",
+                "https://h",
+            ])
+            .is_err(),
+            "--command and --url conflict"
+        );
+        assert!(
+            Cli::try_parse_from(["openbutler", "mcp", "add", "x", "--arg", "-y"]).is_err(),
+            "--arg requires --command"
+        );
+        assert!(
+            Cli::try_parse_from(["openbutler", "mcp", "frobnicate"]).is_err(),
+            "unknown mcp subcommands refuse at parse"
         );
     }
 

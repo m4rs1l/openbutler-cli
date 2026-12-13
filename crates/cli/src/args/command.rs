@@ -326,10 +326,10 @@ pub enum Command {
     /// List the global Agent Skills this machine offers.
     Skills,
 
-    /// Manage the Model Context Protocol servers this client uses.
+    /// Manage one account's MCP servers (bare: list).
     Mcp {
-        /// list | add | remove (bare: the interactive menu).
-        action: Option<String>,
+        #[command(subcommand)]
+        command: Option<McpCommand>,
     },
     /// Manage providers: add, list, or remove one (bare: list).
     Providers {
@@ -537,6 +537,64 @@ pub enum ModelsCommand {
         provider: String,
         /// The model id to remove.
         model: String,
+    },
+}
+
+/// `openbutler mcp` subcommands: one-shot server management.
+/// Definitions are per-account on the daemon; writes are
+/// trusted-local (the daemon's exposure decides), reads open.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum McpCommand {
+    /// List one account's MCP servers (the caller's own by default).
+    List {
+        /// Account username whose set to list.
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+    },
+    /// Add one MCP server definition.
+    #[command(group(clap::ArgGroup::new("server_kind").args(["command", "url"]).required(true)))]
+    Add {
+        /// Server id (letters, digits, underscores, dashes).
+        id: String,
+        /// Target account username (required for writes by a
+        /// machine-trusted caller; the caller's own account otherwise).
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+        /// Stdio transport: executable command (for example `npx`).
+        #[arg(long, value_name = "COMMAND", conflicts_with = "url")]
+        command: Option<String>,
+        /// One argument for the command (repeatable).
+        #[arg(
+            long = "arg",
+            value_name = "ARG",
+            requires = "command",
+            allow_hyphen_values = true
+        )]
+        args: Vec<String>,
+        /// One env reference NAME=VAR (repeatable; values never
+        /// travel, the daemon resolves host variable names at spawn).
+        #[arg(long = "env", value_name = "NAME=VAR", requires = "command")]
+        env: Vec<String>,
+        /// Working directory for a stdio server.
+        #[arg(long, value_name = "PATH", requires = "command")]
+        cwd: Option<String>,
+        /// HTTP-family transport: endpoint URL.
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// HTTP-family transport kind (with --url).
+        #[arg(long, value_name = "KIND", value_parser = ["http", "sse"], requires = "url")]
+        transport: Option<String>,
+        /// One header reference NAME=VAR (repeatable).
+        #[arg(long = "header", value_name = "NAME=VAR", requires = "url")]
+        headers: Vec<String>,
+    },
+    /// Remove one MCP server definition.
+    Remove {
+        /// Server id `mcp list` printed.
+        id: String,
+        /// Target account username.
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
     },
 }
 

@@ -115,19 +115,6 @@ pub fn main_entry() -> std::process::ExitCode {
             Command::Daemon {
                 command: Some(DaemonCommand::Run { listen, no_listen }),
             } => commands::daemon::run_foreground(&data_dir::data_dir(), listen, no_listen).await,
-            // The manager prompts on the real stdio itself.
-            Command::Mcp { action } => commands::mcp::run(
-                &data_dir::data_dir(),
-                action,
-                &crate::dispatch::DaemonStarter,
-            )
-            .await
-            .map(|text| {
-                if !text.is_empty() {
-                    println!("{text}");
-                }
-                0
-            }),
             other => {
                 let text = execute(other, &data_dir::data_dir()).await?;
                 println!("{text}");
