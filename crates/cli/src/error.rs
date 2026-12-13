@@ -6,7 +6,7 @@ pub enum CliError {
     /// The daemon did not answer (not running, wrong data dir, or a wire
     /// fault on the way).
     #[error("{0}")]
-    Client(#[from] crate::client::ClientError),
+    Client(#[from] openbutler_client::ClientError),
     /// The daemon refused or the payload did not fit its contract.
     #[error("{0}")]
     Answer(String),
