@@ -11,6 +11,8 @@ use crate::commands::run;
 use crate::data_dir;
 use crate::dispatch::execute;
 use crate::error::CliError;
+#[cfg(feature = "tui")]
+use crate::settings;
 use crate::visibility;
 use clap::FromArgMatches;
 use clap::error::ErrorKind;
