@@ -41,7 +41,10 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // Host configuration and integrations (the providers add/remove
         // and models rows are gated per child below; this root row is
         // the models surface, which has no read half).
-        "permissions" | "mcp" | "agent-computer" | "models" => Some("settings.manage"),
+        "permissions" | "agent-computer" | "models" => Some("settings.manage"),
+        // Per-account MCP management: its own grantable key, held by
+        // admins and by members an admin granted it to.
+        "mcp" => Some("mcp.manage"),
         // Reads and sessions: member-visible by their own keys. The
         // providers root is its bare list screen, like config's.
         "info" | "about" | "config" | "usage" | "providers" => Some("status.read"),
@@ -353,7 +356,9 @@ mod tests {
         let text = help_of(Some(&member_keys()));
         // The options the keys do not carry are simply not there - the
         // Discord rule: no refusal sentence, no row at all.
-        for hidden in ["user", "admin", "keys", "backup", "log", "audit", "models"] {
+        for hidden in [
+            "user", "admin", "keys", "backup", "log", "audit", "models", "mcp",
+        ] {
             assert!(
                 !text.contains(&format!("\n  {hidden} ")),
                 "`{hidden}` must be hidden:\n{text}"

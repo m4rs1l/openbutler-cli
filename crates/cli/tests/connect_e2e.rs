@@ -652,9 +652,11 @@ async fn an_expired_session_prompts_once_and_signs_in_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The single rule for subcommands: `mcp add` belongs to this machine, so
-/// a registered backend - even one that answers - is refused before any
-/// dial, not after the daemon turns the command away.
+/// The single rule for subcommands: a Local action belongs to this
+/// machine, so a registered backend - even one that answers - is
+/// refused before any dial, not after the daemon turns the command
+/// away. (mcp add/remove left this class when writes became
+/// capability-scoped per account; settings writes stay local.)
 #[tokio::test]
 async fn a_local_subcommand_refuses_a_registered_backend_before_dialing() {
     let dir = unique_dir("mcp-local");
@@ -663,8 +665,8 @@ async fn a_local_subcommand_refuses_a_registered_backend_before_dialing() {
 
     let error = match openbutler_cli::commands::session::connect_for_sub(
         &dir,
-        "mcp.manage",
-        Some("add"),
+        "settings.set-listen",
+        None,
         &openbutler_cli::commands::session::NoopEnsure,
     )
     .await
