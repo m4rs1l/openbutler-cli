@@ -20,7 +20,7 @@ use serde_json::Value;
 /// (local pairing or credential work, or a parent whose children carry
 /// the rows). Always shown.
 const LOCAL: &[&str] = &[
-    "connect", "help", "sessions", "daemon", "executor", "login", "logout",
+    "connect", "help", "sessions", "daemon", "executor", "login", "logout", "mcp",
 ];
 
 /// The capability every action behind a root subcommand needs.
@@ -42,9 +42,6 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // and models rows are gated per child below; this root row is
         // the models surface, which has no read half).
         "permissions" | "agent-computer" | "models" => Some("settings.manage"),
-        // Per-account MCP management: its own grantable key, held by
-        // admins and by members an admin granted it to.
-        "mcp" => Some("mcp.manage"),
         // Reads and sessions: member-visible by their own keys. The
         // providers root is its bare list screen, like config's.
         "info" | "about" | "config" | "usage" | "providers" => Some("status.read"),
@@ -58,6 +55,9 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
 /// The capability a `daemon <sub>` row needs.
 pub fn daemon_capability(sub: &str) -> Option<&'static str> {
     match sub {
+        // Per-account MCP management rides the daemon surface: its
+        // own grantable key, held by admins and granted members.
+        "mcp" => Some("mcp.manage"),
         "status" => Some("status.read"),
         "stop" | "restart" | "run" | "start" | "enable" | "uninstall" | "update" => {
             Some("host.manage")
@@ -356,9 +356,7 @@ mod tests {
         let text = help_of(Some(&member_keys()));
         // The options the keys do not carry are simply not there - the
         // Discord rule: no refusal sentence, no row at all.
-        for hidden in [
-            "user", "admin", "keys", "backup", "log", "audit", "models", "mcp",
-        ] {
+        for hidden in ["user", "admin", "keys", "backup", "log", "audit", "models"] {
             assert!(
                 !text.contains(&format!("\n  {hidden} ")),
                 "`{hidden}` must be hidden:\n{text}"
@@ -375,6 +373,7 @@ mod tests {
             "connect",
             "notifications",
             "providers",
+            "mcp",
         ] {
             assert!(
                 text.contains(&format!("\n  {shown} ")),
@@ -407,7 +406,7 @@ mod tests {
             text.contains("\n  status "),
             "daemon status stays for a member:\n{text}"
         );
-        for hidden in ["stop", "enable", "uninstall"] {
+        for hidden in ["stop", "enable", "uninstall", "mcp"] {
             assert!(
                 !text.contains(&format!("\n  {hidden} ")),
                 "`daemon {hidden}` must be hidden:\n{text}"

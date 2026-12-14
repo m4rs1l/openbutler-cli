@@ -40,6 +40,53 @@ pub async fn execute(command: Command, data_dir: &std::path::Path) -> Result<Str
 
 /// [`execute`] with the host-bring-up port named: `main` passes the
 /// daemon lifecycle starter, tests pass a stub that never spawns.
+/// The daemon-scope MCP request for one `daemon mcp` invocation:
+/// the clap shape carried whole, decisions stay in the daemon.
+fn daemon_mcp_request(command: McpCommand) -> commands::mcp::McpRequest {
+    match command {
+        McpCommand::List { account } => commands::mcp::McpRequest::List { account },
+        McpCommand::Add {
+            id,
+            account,
+            command,
+            args,
+            env,
+            cwd,
+            url,
+            transport,
+            headers,
+            oauth,
+            oauth_scopes,
+            oauth_client_id_env,
+            oauth_client_secret_env,
+        } => commands::mcp::McpRequest::Add(Box::new(commands::mcp::AddArgs {
+            account,
+            id,
+            command,
+            args,
+            env,
+            cwd,
+            url,
+            transport,
+            headers,
+            oauth,
+            oauth_scopes,
+            oauth_client_id_env,
+            oauth_client_secret_env,
+        })),
+        McpCommand::Auth {
+            id,
+            account,
+            callback_url,
+        } => commands::mcp::McpRequest::Auth {
+            account,
+            id,
+            callback_url,
+        },
+        McpCommand::Remove { id, account } => commands::mcp::McpRequest::Remove { account, id },
+    }
+}
+
 pub(crate) async fn execute_with(
     command: Command,
     data_dir: &std::path::Path,
@@ -68,6 +115,9 @@ pub(crate) async fn execute_with(
                 commands::daemon::uninstall(data_dir, purge).await
             }
             DaemonCommand::Update => commands::daemon::update(data_dir, ensure).await,
+            DaemonCommand::Mcp { command } => {
+                commands::mcp::run(data_dir, daemon_mcp_request(command), ensure).await
+            }
         },
         Command::Executor { command } => match command.unwrap_or(ExecutorCommand::Status) {
             ExecutorCommand::Start => commands::executor::start(data_dir).await,
@@ -253,54 +303,7 @@ pub(crate) async fn execute_with(
             }
         },
 
-        Command::Mcp { command } => {
-            let request = match command {
-                None => commands::mcp::McpRequest::List { account: None },
-                Some(McpCommand::List { account }) => commands::mcp::McpRequest::List { account },
-                Some(McpCommand::Add {
-                    id,
-                    account,
-                    command,
-                    args,
-                    env,
-                    cwd,
-                    url,
-                    transport,
-                    headers,
-                    oauth,
-                    oauth_scopes,
-                    oauth_client_id_env,
-                    oauth_client_secret_env,
-                }) => commands::mcp::McpRequest::Add(Box::new(commands::mcp::AddArgs {
-                    account,
-                    id,
-                    command,
-                    args,
-                    env,
-                    cwd,
-                    url,
-                    transport,
-                    headers,
-                    oauth,
-                    oauth_scopes,
-                    oauth_client_id_env,
-                    oauth_client_secret_env,
-                })),
-                Some(McpCommand::Auth {
-                    id,
-                    account,
-                    callback_url,
-                }) => commands::mcp::McpRequest::Auth {
-                    account,
-                    id,
-                    callback_url,
-                },
-                Some(McpCommand::Remove { id, account }) => {
-                    commands::mcp::McpRequest::Remove { account, id }
-                }
-            };
-            commands::mcp::run(data_dir, request, ensure).await
-        }
+        Command::Mcp { command } => commands::local_mcp::run(data_dir, command).await,
         Command::Config { command } => match command {
             Some(ConfigCommand::Update { state }) => {
                 commands::config::set_update(data_dir, matches!(state, OnOff::On)).await

@@ -303,9 +303,11 @@ async fn mcp_list_prints_the_hosts_screen() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::List {
-                account: Some("alice".to_owned()),
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::List {
+                    account: Some("alice".to_owned()),
+                },
             }),
         },
         &dir,
@@ -348,21 +350,23 @@ async fn mcp_add_posts_the_stdio_shape_and_prints_the_host_line() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::Add {
-                id: "acme".to_owned(),
-                account: Some("alice".to_owned()),
-                command: Some("npx".to_owned()),
-                args: vec!["-y".to_owned(), "server".to_owned()],
-                env: vec!["TOKEN=HOST_TOKEN".to_owned()],
-                cwd: Some("/tmp/work".to_owned()),
-                url: None,
-                transport: None,
-                headers: Vec::new(),
-                oauth: false,
-                oauth_scopes: Vec::new(),
-                oauth_client_id_env: None,
-                oauth_client_secret_env: None,
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::Add {
+                    id: "acme".to_owned(),
+                    account: Some("alice".to_owned()),
+                    command: Some("npx".to_owned()),
+                    args: vec!["-y".to_owned(), "server".to_owned()],
+                    env: vec!["TOKEN=HOST_TOKEN".to_owned()],
+                    cwd: Some("/tmp/work".to_owned()),
+                    url: None,
+                    transport: None,
+                    headers: Vec::new(),
+                    oauth: false,
+                    oauth_scopes: Vec::new(),
+                    oauth_client_id_env: None,
+                    oauth_client_secret_env: None,
+                },
             }),
         },
         &dir,
@@ -401,21 +405,23 @@ async fn mcp_add_posts_the_http_shape() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::Add {
-                id: "remote1".to_owned(),
-                account: None,
-                command: None,
-                args: Vec::new(),
-                env: Vec::new(),
-                cwd: None,
-                url: Some("https://h/mcp".to_owned()),
-                transport: Some("sse".to_owned()),
-                headers: vec!["Authorization=HOST_AUTH".to_owned()],
-                oauth: true,
-                oauth_scopes: vec!["read".to_owned()],
-                oauth_client_id_env: None,
-                oauth_client_secret_env: None,
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::Add {
+                    id: "remote1".to_owned(),
+                    account: None,
+                    command: None,
+                    args: Vec::new(),
+                    env: Vec::new(),
+                    cwd: None,
+                    url: Some("https://h/mcp".to_owned()),
+                    transport: Some("sse".to_owned()),
+                    headers: vec!["Authorization=HOST_AUTH".to_owned()],
+                    oauth: true,
+                    oauth_scopes: vec!["read".to_owned()],
+                    oauth_client_id_env: None,
+                    oauth_client_secret_env: None,
+                },
             }),
         },
         &dir,
@@ -445,10 +451,12 @@ async fn mcp_remove_posts_id_and_account() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::Remove {
-                id: "acme".to_owned(),
-                account: Some("alice".to_owned()),
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::Remove {
+                    id: "acme".to_owned(),
+                    account: Some("alice".to_owned()),
+                },
             }),
         },
         &dir,
@@ -473,11 +481,13 @@ async fn mcp_auth_begin_prints_the_daemons_url_and_the_finish_command() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::Auth {
-                id: "github".to_owned(),
-                account: Some("alice".to_owned()),
-                callback_url: None,
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::Auth {
+                    id: "github".to_owned(),
+                    account: Some("alice".to_owned()),
+                    callback_url: None,
+                },
             }),
         },
         &dir,
@@ -489,7 +499,7 @@ async fn mcp_auth_begin_prints_the_daemons_url_and_the_finish_command() {
         "{text:?}"
     );
     assert!(
-        text.contains("openbutler mcp auth github --callback-url <url> --account alice"),
+        text.contains("openbutler daemon mcp auth github --callback-url <url> --account alice"),
         "{text:?}"
     );
 }
@@ -512,13 +522,15 @@ async fn mcp_auth_complete_posts_the_callback_and_prints_the_sentence() {
     let _server = serve(&dir, responder);
 
     let text = execute(
-        Command::Mcp {
-            command: Some(McpCommand::Auth {
-                id: "github".to_owned(),
-                account: None,
-                callback_url: Some(
-                    "http://127.0.0.1:8319/oauth/callback?code=abc&state=s1".to_owned(),
-                ),
+        Command::Daemon {
+            command: Some(DaemonCommand::Mcp {
+                command: McpCommand::Auth {
+                    id: "github".to_owned(),
+                    account: None,
+                    callback_url: Some(
+                        "http://127.0.0.1:8319/oauth/callback?code=abc&state=s1".to_owned(),
+                    ),
+                },
             }),
         },
         &dir,

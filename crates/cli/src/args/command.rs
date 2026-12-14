@@ -326,10 +326,11 @@ pub enum Command {
     /// List the global Agent Skills this machine offers.
     Skills,
 
-    /// Manage one account's MCP servers (bare: list).
+    /// Manage this machine's hosted MCP servers (bare: list).
+    /// Daemon-scope definitions live under `openbutler daemon mcp`.
     Mcp {
         #[command(subcommand)]
-        command: Option<McpCommand>,
+        command: Option<LocalMcpCommand>,
     },
     /// Manage providers: add, list, or remove one (bare: list).
     Providers {
@@ -638,6 +639,43 @@ pub enum McpCommand {
     },
 }
 
+/// `openbutler mcp` subcommands: this machine's hosted MCP
+/// servers. Definitions live on this machine and are written
+/// through the executor binary — the daemon is never involved.
+/// Daemon-scope definitions are `openbutler daemon mcp`.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum LocalMcpCommand {
+    /// List this machine's hosted MCP servers (bare `openbutler mcp`).
+    List,
+    /// Add one hosted server definition on this machine.
+    Add {
+        /// Server id (letters, digits, underscores, dashes).
+        id: String,
+        /// Stdio transport: executable command (for example `npx`).
+        #[arg(long, value_name = "COMMAND")]
+        command: Option<String>,
+        /// One argument for the command (repeatable).
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// One env reference NAME=VAR (repeatable; values never
+        /// travel, the executor resolves host variable names at spawn).
+        #[arg(long = "env", value_name = "NAME=VAR")]
+        env: Vec<String>,
+        /// Working directory for the hosted server.
+        #[arg(long, value_name = "PATH")]
+        cwd: Option<String>,
+        /// HTTP servers are daemon-scope definitions; refused here
+        /// with the redirect sentence.
+        #[arg(long = "url", value_name = "URL", hide = true)]
+        url: Option<String>,
+    },
+    /// Remove one hosted server definition from this machine.
+    Remove {
+        /// Server id `mcp list` printed.
+        id: String,
+    },
+}
+
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum KeysCommand {
     /// Add keys for a provider (masked prompts; needs a terminal).
@@ -676,6 +714,12 @@ pub enum ExecutorCommand {
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
+// The clap tree owns the variant shape; boxing the nested mcp
+// payload would only move the size into an allocation per parse.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "clap owns the shape and the value is dropped after one dispatch"
+)]
 pub enum DaemonCommand {
     /// Show the running host and its report.
     Status,
@@ -711,4 +755,9 @@ pub enum DaemonCommand {
     },
     /// Check for a newer release, install it, and restart the host.
     Update,
+    /// Manage the daemon's per-account MCP servers.
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
 }

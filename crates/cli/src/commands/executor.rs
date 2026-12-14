@@ -290,8 +290,29 @@ async fn relay_with_timeout(
     flag: &str,
     timeout: std::time::Duration,
 ) -> Result<(Option<i32>, String, String), CliError> {
+    relay_argv_timeout(exe, data_dir, invocation_args(exe, Some(flag)), timeout).await
+}
+
+/// One executor-binary round trip with an explicit argv (the
+/// `mcp` definition verbs): (exit code, stdout, stderr) under the
+/// same relay timeout discipline as the lifecycle flags.
+pub(crate) async fn relay_argv(
+    exe: &Path,
+    data_dir: &Path,
+    args: &[String],
+) -> Result<(Option<i32>, String, String), CliError> {
+    let argv: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    relay_argv_timeout(exe, data_dir, argv, RELAY_TIMEOUT).await
+}
+
+async fn relay_argv_timeout(
+    exe: &Path,
+    data_dir: &Path,
+    argv: Vec<std::ffi::OsString>,
+    timeout: std::time::Duration,
+) -> Result<(Option<i32>, String, String), CliError> {
     let child = tokio::process::Command::new(exe)
-        .args(invocation_args(exe, Some(flag)))
+        .args(&argv)
         .env("OPENBUTLER_DATA_DIR", data_dir)
         .current_dir(data_dir)
         .stdin(Stdio::null())

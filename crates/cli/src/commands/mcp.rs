@@ -179,7 +179,7 @@ async fn auth(
                 .map(|name| format!(" --account {name}"))
                 .unwrap_or_default();
             Ok(format!(
-                "Authorize this server in your browser:\n{url}\nThen paste the callback address back:\n  openbutler mcp auth {id} --callback-url <url>{account_suffix}\n"
+                "Authorize this server in your browser:\n{url}\nThen paste the callback address back:\n  openbutler daemon mcp auth {id} --callback-url <url>{account_suffix}\n"
             ))
         }
         Some(callback_url) => {

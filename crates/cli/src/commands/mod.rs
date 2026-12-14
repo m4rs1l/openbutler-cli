@@ -15,6 +15,7 @@ pub mod executor;
 pub mod info;
 pub mod keys;
 pub mod ledger;
+pub mod local_mcp;
 pub mod log;
 pub mod login;
 pub mod logout;

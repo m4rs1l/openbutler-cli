@@ -5,8 +5,8 @@ mod command;
 
 pub use command::{
     ActionsCommand, BackupCommand, Command, ConfigCommand, DaemonCommand, DeviceCommand,
-    EventsCommand, ExecutorCommand, KeysCommand, McpCommand, ModelsCommand, NotificationsCommand,
-    OnOff, ProvidersCommand, SessionsCommand, UserCommand,
+    EventsCommand, ExecutorCommand, KeysCommand, LocalMcpCommand, McpCommand, ModelsCommand,
+    NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand, UserCommand,
 };
 
 use clap::Parser;
@@ -60,8 +60,8 @@ pub fn identity() -> String {
 #[cfg(test)]
 mod install_tests {
     use super::{
-        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, McpCommand, ModelsCommand,
-        NotificationsCommand, ProvidersCommand, UserCommand,
+        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, LocalMcpCommand, McpCommand,
+        ModelsCommand, NotificationsCommand, ProvidersCommand, UserCommand,
     };
     use clap::Parser;
 
@@ -279,21 +279,27 @@ mod install_tests {
     /// spellings do not survive as strings.
     #[test]
     fn mcp_family_parses() {
+        // Bare plain mcp lists this machine's hosted servers.
         match parse(&["openbutler", "mcp"]).command {
             Some(Command::Mcp { command: None }) => {}
-            _ => panic!("bare mcp lists"),
+            _ => panic!("bare mcp lists the local machine's servers"),
         }
-        match parse(&["openbutler", "mcp", "list", "--account", "alice"]).command {
-            Some(Command::Mcp {
+        // The daemon scope lives under the daemon prefix.
+        match parse(&["openbutler", "daemon", "mcp", "list", "--account", "alice"]).command {
+            Some(Command::Daemon {
                 command:
-                    Some(McpCommand::List {
-                        account: Some(account),
+                    Some(DaemonCommand::Mcp {
+                        command:
+                            McpCommand::List {
+                                account: Some(account),
+                            },
                     }),
             }) => assert_eq!(account, "alice"),
-            _ => panic!("mcp list carries the account"),
+            _ => panic!("daemon mcp list carries the account"),
         }
         match parse(&[
             "openbutler",
+            "daemon",
             "mcp",
             "add",
             "acme",
@@ -312,17 +318,20 @@ mod install_tests {
         ])
         .command
         {
-            Some(Command::Mcp {
+            Some(Command::Daemon {
                 command:
-                    Some(McpCommand::Add {
-                        id,
-                        account,
-                        command,
-                        args,
-                        env,
-                        cwd,
-                        url,
-                        ..
+                    Some(DaemonCommand::Mcp {
+                        command:
+                            McpCommand::Add {
+                                id,
+                                account,
+                                command,
+                                args,
+                                env,
+                                cwd,
+                                url,
+                                ..
+                            },
                     }),
             }) => {
                 assert_eq!(id, "acme");
@@ -333,10 +342,11 @@ mod install_tests {
                 assert_eq!(cwd.as_deref(), Some("/tmp/work"));
                 assert!(url.is_none());
             }
-            _ => panic!("mcp add carries the stdio shape"),
+            _ => panic!("daemon mcp add carries the stdio shape"),
         }
         match parse(&[
             "openbutler",
+            "daemon",
             "mcp",
             "add",
             "remote1",
@@ -349,47 +359,55 @@ mod install_tests {
         ])
         .command
         {
-            Some(Command::Mcp {
+            Some(Command::Daemon {
                 command:
-                    Some(McpCommand::Add {
-                        url,
-                        transport,
-                        headers,
-                        ..
+                    Some(DaemonCommand::Mcp {
+                        command:
+                            McpCommand::Add {
+                                url,
+                                transport,
+                                headers,
+                                ..
+                            },
                     }),
             }) => {
                 assert_eq!(url.as_deref(), Some("https://h/mcp"));
                 assert_eq!(transport.as_deref(), Some("sse"));
                 assert_eq!(headers, ["Authorization=HOST_AUTH"]);
             }
-            _ => panic!("mcp add carries the http shape"),
+            _ => panic!("daemon mcp add carries the http shape"),
         }
-        match parse(&["openbutler", "mcp", "remove", "acme", "--account", "alice"]).command {
-            Some(Command::Mcp {
-                command: Some(McpCommand::Remove { id, account }),
-            }) => {
-                assert_eq!(id, "acme");
-                assert_eq!(account.as_deref(), Some("alice"));
-            }
-            _ => panic!("mcp remove carries id and account"),
-        }
-        match parse(&["openbutler", "mcp", "auth", "github", "--account", "alice"]).command {
-            Some(Command::Mcp {
+        match parse(&[
+            "openbutler",
+            "daemon",
+            "mcp",
+            "auth",
+            "github",
+            "--account",
+            "alice",
+        ])
+        .command
+        {
+            Some(Command::Daemon {
                 command:
-                    Some(McpCommand::Auth {
-                        id,
-                        account,
-                        callback_url,
+                    Some(DaemonCommand::Mcp {
+                        command:
+                            McpCommand::Auth {
+                                id,
+                                account,
+                                callback_url,
+                            },
                     }),
             }) => {
                 assert_eq!(id, "github");
                 assert_eq!(account.as_deref(), Some("alice"));
                 assert!(callback_url.is_none());
             }
-            _ => panic!("mcp auth begins a flow"),
+            _ => panic!("daemon mcp auth begins a flow"),
         }
         match parse(&[
             "openbutler",
+            "daemon",
             "mcp",
             "auth",
             "github",
@@ -398,10 +416,13 @@ mod install_tests {
         ])
         .command
         {
-            Some(Command::Mcp {
+            Some(Command::Daemon {
                 command:
-                    Some(McpCommand::Auth {
-                        id, callback_url, ..
+                    Some(DaemonCommand::Mcp {
+                        command:
+                            McpCommand::Auth {
+                                id, callback_url, ..
+                            },
                     }),
             }) => {
                 assert_eq!(id, "github");
@@ -410,16 +431,98 @@ mod install_tests {
                     Some("http://127.0.0.1:8319/oauth/callback?code=abc")
                 );
             }
-            _ => panic!("mcp auth completes from the callback"),
+            _ => panic!("daemon mcp auth completes from the callback"),
+        }
+        match parse(&[
+            "openbutler",
+            "daemon",
+            "mcp",
+            "remove",
+            "acme",
+            "--account",
+            "alice",
+        ])
+        .command
+        {
+            Some(Command::Daemon {
+                command:
+                    Some(DaemonCommand::Mcp {
+                        command: McpCommand::Remove { id, account },
+                    }),
+            }) => {
+                assert_eq!(id, "acme");
+                assert_eq!(account.as_deref(), Some("alice"));
+            }
+            _ => panic!("daemon mcp remove carries id and account"),
+        }
+        // The local scope: stdio shape inline, --url parses (the run
+        // refuses it with the daemon redirect, never a usage error).
+        match parse(&[
+            "openbutler",
+            "mcp",
+            "add",
+            "echo",
+            "--command",
+            "node",
+            "--arg",
+            "-y",
+            "--arg",
+            "server.mjs",
+            "--env",
+            "TOKEN=HOST_TOKEN",
+            "--cwd",
+            "/tmp/work",
+        ])
+        .command
+        {
+            Some(Command::Mcp {
+                command:
+                    Some(LocalMcpCommand::Add {
+                        id,
+                        command,
+                        args,
+                        env,
+                        cwd,
+                        url,
+                    }),
+            }) => {
+                assert_eq!(id, "echo");
+                assert_eq!(command.as_deref(), Some("node"));
+                assert_eq!(args, ["-y", "server.mjs"]);
+                assert_eq!(env, ["TOKEN=HOST_TOKEN"]);
+                assert_eq!(cwd.as_deref(), Some("/tmp/work"));
+                assert!(url.is_none());
+            }
+            _ => panic!("local mcp add carries the stdio shape"),
+        }
+        match parse(&["openbutler", "mcp", "add", "web", "--url", "https://h/mcp"]).command {
+            Some(Command::Mcp {
+                command:
+                    Some(LocalMcpCommand::Add {
+                        id, command, url, ..
+                    }),
+            }) => {
+                assert_eq!(id, "web");
+                assert!(command.is_none());
+                assert_eq!(url.as_deref(), Some("https://h/mcp"));
+            }
+            _ => panic!("local mcp add parses --url so the run can refuse it"),
+        }
+        match parse(&["openbutler", "mcp", "remove", "echo"]).command {
+            Some(Command::Mcp {
+                command: Some(LocalMcpCommand::Remove { id }),
+            }) => assert_eq!(id, "echo"),
+            _ => panic!("local mcp remove carries the id"),
         }
         // Neither transport is a usage error, and mixing them is too.
         assert!(
-            Cli::try_parse_from(["openbutler", "mcp", "add", "x"]).is_err(),
-            "add needs --command or --url"
+            Cli::try_parse_from(["openbutler", "daemon", "mcp", "add", "x"]).is_err(),
+            "daemon add needs --command or --url"
         );
         assert!(
             Cli::try_parse_from([
                 "openbutler",
+                "daemon",
                 "mcp",
                 "add",
                 "x",
@@ -432,17 +535,20 @@ mod install_tests {
             "--command and --url conflict"
         );
         assert!(
-            Cli::try_parse_from(["openbutler", "mcp", "add", "x", "--arg", "-y"]).is_err(),
+            Cli::try_parse_from(["openbutler", "daemon", "mcp", "add", "x", "--arg", "-y"])
+                .is_err(),
             "--arg requires --command"
         );
         assert!(
+            Cli::try_parse_from(["openbutler", "daemon", "mcp", "frobnicate"]).is_err(),
+            "unknown daemon mcp subcommands refuse at parse"
+        );
+        assert!(
             Cli::try_parse_from(["openbutler", "mcp", "frobnicate"]).is_err(),
-            "unknown mcp subcommands refuse at parse"
+            "unknown local mcp subcommands refuse at parse"
         );
     }
 
-    /// The `client:` line and `--version` are one string: identity is
-    /// asked from clap itself, so the two can never drift apart.
     #[test]
     fn the_client_identity_is_what_version_prints() {
         let error = match Cli::try_parse_from(["openbutler", "--version"]) {
