@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.27] - 2026-12-14
+
+### Added
+
+- `openbutler sandbox network|allowlist` commands: the account's
+  sandbox egress mode (off / restricted / open) and its domain
+  allowlist, managed against the daemon.
+- Local `openbutler mcp` definitions (stdio and http:// / https://
+  origin servers) written through the executor binary; daemon
+  definitions moved under `openbutler daemon mcp` (the plain
+  `mcp` surface is unreleased, so nothing breaks).
+
+### Fixed
+
+- The nested `daemon mcp` command tree no longer overflows the
+  Windows main-thread stack in debug builds: the process stack
+  is reserved at link time (`/STACK:8388608`) instead.
+- Machine identity is claimed by exclusive create, matching the
+  daemon and executor, so concurrent first use cannot split an
+  origin.
+
 ## [0.0.26] - 2026-12-13
 
 ### Fixed
