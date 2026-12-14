@@ -32,6 +32,8 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         "admin" | "user" => Some("users.manage"),
         // The caller's own device sessions: every account holds `self`.
         "device" => Some("self"),
+        // The caller's own sandbox egress: same key, same reason.
+        "sandbox" => Some("self"),
         // The caller's own identity line: same key, same reason.
         "whoami" => Some("self"),
         "keys" => Some("keys.manage"),

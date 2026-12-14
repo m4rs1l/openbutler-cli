@@ -332,6 +332,11 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<LocalMcpCommand>,
     },
+    /// Show or set this account's sandbox network (bare: show).
+    Sandbox {
+        #[command(subcommand)]
+        command: Option<SandboxCommand>,
+    },
     /// Manage providers: add, list, or remove one (bare: list).
     Providers {
         #[command(subcommand)]
@@ -680,6 +685,40 @@ pub enum LocalMcpCommand {
         /// Server id `mcp list` printed.
         id: String,
     },
+}
+
+/// `openbutler sandbox` subcommands: the account's sandbox
+/// egress mode and domain allowlist, managed against the daemon.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum SandboxCommand {
+    /// Show the sandbox network mode, or set it when one is named.
+    Network {
+        /// off, restricted, or open (omit to read the current mode).
+        #[arg(value_parser = ["off", "restricted", "open"])]
+        mode: Option<String>,
+        /// Account username (a machine install naming another
+        /// account; members manage their own sandbox).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Edit the sandbox egress allowlist.
+    Allowlist {
+        #[command(subcommand)]
+        command: Option<AllowlistCommand>,
+        /// Account username (machine installs only).
+        #[arg(long)]
+        account: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum AllowlistCommand {
+    /// List the allowed domains (bare `sandbox allowlist`).
+    List,
+    /// Allow one domain (for example `registry.npmjs.org`).
+    Add { domain: String },
+    /// Remove one domain from the allowlist.
+    Remove { domain: String },
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]

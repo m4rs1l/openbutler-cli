@@ -4,9 +4,10 @@
 mod command;
 
 pub use command::{
-    ActionsCommand, BackupCommand, Command, ConfigCommand, DaemonCommand, DeviceCommand,
-    EventsCommand, ExecutorCommand, KeysCommand, LocalMcpCommand, McpCommand, ModelsCommand,
-    NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand, UserCommand,
+    ActionsCommand, AllowlistCommand, BackupCommand, Command, ConfigCommand, DaemonCommand,
+    DeviceCommand, EventsCommand, ExecutorCommand, KeysCommand, LocalMcpCommand, McpCommand,
+    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SandboxCommand, SessionsCommand,
+    UserCommand,
 };
 
 use clap::Parser;
@@ -60,8 +61,9 @@ pub fn identity() -> String {
 #[cfg(test)]
 mod install_tests {
     use super::{
-        BackupCommand, Cli, Command, DaemonCommand, DeviceCommand, LocalMcpCommand, McpCommand,
-        ModelsCommand, NotificationsCommand, ProvidersCommand, UserCommand,
+        AllowlistCommand, BackupCommand, Cli, Command, DaemonCommand, DeviceCommand,
+        LocalMcpCommand, McpCommand, ModelsCommand, NotificationsCommand, ProvidersCommand,
+        SandboxCommand, UserCommand,
     };
     use clap::Parser;
 
@@ -111,6 +113,48 @@ mod install_tests {
         };
         let text = error.to_string();
         assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The sandbox family parses: bare shows, a mode sets, the
+    /// allowlist edits ride their own subcommands.
+    #[test]
+    fn sandbox_family_parses() {
+        match parse(&["openbutler", "sandbox"]).command {
+            Some(Command::Sandbox { command: None }) => {}
+            _ => panic!("bare sandbox shows"),
+        }
+        match parse(&["openbutler", "sandbox", "network", "restricted"]).command {
+            Some(Command::Sandbox {
+                command:
+                    Some(SandboxCommand::Network {
+                        mode,
+                        account: None,
+                    }),
+            }) => assert_eq!(mode.as_deref(), Some("restricted")),
+            _ => panic!("sandbox network carries the mode"),
+        }
+        match parse(&[
+            "openbutler",
+            "sandbox",
+            "allowlist",
+            "add",
+            "registry.npmjs.org",
+        ])
+        .command
+        {
+            Some(Command::Sandbox {
+                command:
+                    Some(SandboxCommand::Allowlist {
+                        command: Some(AllowlistCommand::Add { domain }),
+                        account: None,
+                    }),
+            }) => assert_eq!(domain, "registry.npmjs.org"),
+            _ => panic!("sandbox allowlist add carries the domain"),
+        }
+        assert!(
+            Cli::try_parse_from(["openbutler", "sandbox", "network", "wide-open"]).is_err(),
+            "an unknown mode refuses at parse"
+        );
     }
 
     /// The providers family parses every spelling: bare lists, add

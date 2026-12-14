@@ -304,6 +304,7 @@ pub(crate) async fn execute_with(
         },
 
         Command::Mcp { command } => commands::local_mcp::run(data_dir, command).await,
+        Command::Sandbox { command } => commands::sandbox::run(data_dir, command, ensure).await,
         Command::Config { command } => match command {
             Some(ConfigCommand::Update { state }) => {
                 commands::config::set_update(data_dir, matches!(state, OnOff::On)).await

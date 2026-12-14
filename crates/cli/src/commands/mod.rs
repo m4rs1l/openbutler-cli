@@ -29,6 +29,7 @@ pub mod rpc;
 pub mod run;
 pub mod session;
 
+pub mod sandbox;
 pub mod sessions;
 pub mod skills;
 pub mod terminal;
