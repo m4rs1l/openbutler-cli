@@ -418,7 +418,7 @@ mod tests {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let src = manifest.join("src");
         let rules: &[(&str, &[&str])] = &[
-            ("println!(", &["app.rs", "main.rs", "commands/terminal.rs"]),
+            ("println!(", &["app.rs", "commands/terminal.rs"]),
             (
                 "print!(",
                 &["app.rs", "commands/terminal.rs", "uninstall.rs"],

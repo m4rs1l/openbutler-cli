@@ -5,3 +5,12 @@
 [env]
 OPENTUI_LIB_DIR = { value = "vendor/opentui-native", relative = true }
 OPENTUI_LIB_HINT = "run scripts/fetch-opentui.ps1 (or .sh) to download the native library"
+
+# The clap tree build (derive-generated augment chain over every
+# subcommand enum, daemon -> mcp now three levels deep) needs more
+# than the default 1 MiB Windows main-thread stack in debug builds
+# (measured: 2 MiB passes, 1 MiB overflows before the first argument
+# is parsed). Reserve 8 MiB for the main thread of every binary
+# built from this workspace instead of wrapping main in a thread.
+[target.'cfg(windows)']
+rustflags = ["-C", "link-arg=/STACK:8388608"]
