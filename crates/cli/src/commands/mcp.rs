@@ -1,4 +1,4 @@
-//! `openbutler mcp [list|add|remove]` — per-account MCP server
+//! `openbutler mcp [list|add|remove|auth]` — per-account MCP server
 //! management, one-shot.
 //!
 //! The daemon owns every definition (per-account files, the schema
@@ -26,7 +26,17 @@ pub enum McpRequest {
         account: Option<String>,
     },
     /// Add one server definition for an account.
-    Add(AddArgs),
+    Add(Box<AddArgs>),
+    /// Start (or, with a callback URL, finish) the OAuth flow for
+    /// one server of an account.
+    Auth {
+        /// Account username, or the caller's own account when absent.
+        account: Option<String>,
+        /// The server id whose definition carries an `oauth` block.
+        id: String,
+        /// The callback address pasted back after approval.
+        callback_url: Option<String>,
+    },
     /// Remove one server definition from an account.
     Remove {
         /// Account username, or the caller's own account when absent.
@@ -59,6 +69,14 @@ pub struct AddArgs {
     pub transport: Option<String>,
     /// Header references as `NAME=VAR` pairs (values never travel).
     pub headers: Vec<String>,
+    /// The definition asks for OAuth 2.1 authorization.
+    pub oauth: bool,
+    /// OAuth scopes to request (empty means the server's set).
+    pub oauth_scopes: Vec<String>,
+    /// Pre-registered client id as a host variable name.
+    pub oauth_client_id_env: Option<String>,
+    /// Pre-registered client secret as a host variable name.
+    pub oauth_client_secret_env: Option<String>,
 }
 
 /// Runs one-shot: every verb is one daemon round trip answered with
@@ -84,6 +102,11 @@ pub async fn run(
             push_account(&mut fields, &args.account);
             call(data_dir, "add", fields, ensure).await
         }
+        McpRequest::Auth {
+            account,
+            id,
+            callback_url,
+        } => auth(data_dir, &account, &id, callback_url, ensure).await,
         McpRequest::Remove { account, id } => {
             let mut fields: Vec<(&str, Value)> =
                 vec![("command", json!("remove")), ("serverId", json!(id))];
@@ -126,6 +149,71 @@ async fn target_connect(
     crate::commands::session::connect_for_sub(data_dir, "mcp.manage", Some(command), ensure).await
 }
 
+/// `oauth.begin` when no callback rides, `oauth.complete` when
+/// one does. Both are daemon-owned flows: begin answers the
+/// authorization URL this client only prints (plus the command
+/// that finishes it), complete answers the daemon's sentence.
+async fn auth(
+    data_dir: &Path,
+    account: &Option<String>,
+    id: &str,
+    callback_url: Option<String>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<String, CliError> {
+    let mut fields: Vec<(&str, Value)> = vec![("serverId", json!(id))];
+    push_account(&mut fields, account);
+    match callback_url {
+        None => {
+            let result = call_oauth(data_dir, "oauth.begin", fields, ensure).await?;
+            let url = result
+                .get("authorizationUrl")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    CliError::Answer(
+                        "the daemon answered oauth.begin without an authorizationUrl".to_owned(),
+                    )
+                })?;
+            let account_suffix = account
+                .as_deref()
+                .map(|name| format!(" --account {name}"))
+                .unwrap_or_default();
+            Ok(format!(
+                "Authorize this server in your browser:\n{url}\nThen paste the callback address back:\n  openbutler mcp auth {id} --callback-url <url>{account_suffix}\n"
+            ))
+        }
+        Some(callback_url) => {
+            fields.push(("callbackUrl", json!(callback_url)));
+            let result = call_oauth(data_dir, "oauth.complete", fields, ensure).await?;
+            sentence(&result, "oauth.complete")
+        }
+    }
+}
+
+/// One OAuth round trip on the plain remote exposure (neither
+/// action declares subcommands, so no per-subcommand dial rule
+/// applies — `connect_for` reads the catalog itself).
+async fn call_oauth(
+    data_dir: &Path,
+    action: &str,
+    fields: Vec<(&str, Value)>,
+    ensure: &dyn EnsureDaemon,
+) -> Result<Value, CliError> {
+    let mut client = crate::commands::session::connect_for(data_dir, action, ensure).await?;
+    call_fields(&mut client, action, fields).await
+}
+
+/// The daemon's composed sentence out of an `oauth.complete`
+/// answer, refused plainly when absent (the `providers` rule).
+fn sentence(result: &Value, action: &str) -> Result<String, CliError> {
+    result
+        .get("sentence")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| CliError::Answer(format!("the daemon answered {action} without a sentence")))
+}
+
 /// The wire body for one `add`: the stdio shape when a command is
 /// named, the HTTP-family shape when a URL is. Collecting refs is
 /// parsing, not a decision: the host still validates every field's
@@ -146,10 +234,12 @@ fn server_body(args: &AddArgs) -> Result<Value, CliError> {
         ));
     };
     let headers = references(&args.headers, "--header")?;
+    let oauth = args.oauth.then(|| oauth_block(args));
     Ok(http_server(
         args.transport.as_deref().unwrap_or("http"),
         url,
         headers,
+        oauth,
     ))
 }
 
@@ -189,13 +279,31 @@ fn stdio_server(command: &str, args: Value, env: Value, cwd: &str) -> Value {
 }
 
 /// The HTTP-family body: the named transport kind, exactly as the
-/// enum spellings carry it.
-fn http_server(transport: &str, url: &str, headers: Value) -> Value {
-    json!({
+/// enum spellings carry it, plus the `oauth` block when asked.
+fn http_server(transport: &str, url: &str, headers: Value, oauth: Option<Value>) -> Value {
+    let mut server = json!({
         "transport": transport,
         "url": url.trim(),
         "headers": headers,
-    })
+    });
+    if let Some(oauth) = oauth {
+        server["oauth"] = oauth;
+    }
+    server
+}
+
+/// The `oauth` block as the daemon's schema reads it: scope names
+/// and client-credential environment references — names only, the
+/// same carry-nothing rule as `env`/`headers` above.
+fn oauth_block(args: &AddArgs) -> Value {
+    let mut block = json!({ "scopes": args.oauth_scopes });
+    if let Some(reference) = &args.oauth_client_id_env {
+        block["clientIdEnv"] = json!(reference.trim());
+    }
+    if let Some(reference) = &args.oauth_client_secret_env {
+        block["clientSecretEnv"] = json!(reference.trim());
+    }
+    block
 }
 
 #[cfg(test)]
@@ -215,6 +323,10 @@ mod tests {
             url: None,
             transport: None,
             headers: Vec::new(),
+            oauth: false,
+            oauth_scopes: Vec::new(),
+            oauth_client_id_env: None,
+            oauth_client_secret_env: None,
         }
     }
 
@@ -263,6 +375,21 @@ mod tests {
         assert_eq!(
             server_body(&http).expect("http body"),
             json!({"transport": "http", "url": "https://h/mcp", "headers": {"Authorization": "HOST_AUTH"}})
+        );
+
+        let mut oauth_http = add_args();
+        oauth_http.url = Some("https://h/mcp".to_owned());
+        oauth_http.oauth = true;
+        oauth_http.oauth_scopes = vec!["read".to_owned()];
+        oauth_http.oauth_client_id_env = Some("GH_ID".to_owned());
+        assert_eq!(
+            server_body(&oauth_http).expect("oauth http body"),
+            json!({
+                "transport": "http",
+                "url": "https://h/mcp",
+                "headers": {},
+                "oauth": { "scopes": ["read"], "clientIdEnv": "GH_ID" },
+            })
         );
 
         let error = server_body(&add_args()).expect_err("neither family refuses");

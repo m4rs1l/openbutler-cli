@@ -267,7 +267,11 @@ pub(crate) async fn execute_with(
                     url,
                     transport,
                     headers,
-                }) => commands::mcp::McpRequest::Add(commands::mcp::AddArgs {
+                    oauth,
+                    oauth_scopes,
+                    oauth_client_id_env,
+                    oauth_client_secret_env,
+                }) => commands::mcp::McpRequest::Add(Box::new(commands::mcp::AddArgs {
                     account,
                     id,
                     command,
@@ -277,7 +281,20 @@ pub(crate) async fn execute_with(
                     url,
                     transport,
                     headers,
-                }),
+                    oauth,
+                    oauth_scopes,
+                    oauth_client_id_env,
+                    oauth_client_secret_env,
+                })),
+                Some(McpCommand::Auth {
+                    id,
+                    account,
+                    callback_url,
+                }) => commands::mcp::McpRequest::Auth {
+                    account,
+                    id,
+                    callback_url,
+                },
                 Some(McpCommand::Remove { id, account }) => {
                     commands::mcp::McpRequest::Remove { account, id }
                 }

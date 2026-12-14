@@ -373,6 +373,45 @@ mod install_tests {
             }
             _ => panic!("mcp remove carries id and account"),
         }
+        match parse(&["openbutler", "mcp", "auth", "github", "--account", "alice"]).command {
+            Some(Command::Mcp {
+                command:
+                    Some(McpCommand::Auth {
+                        id,
+                        account,
+                        callback_url,
+                    }),
+            }) => {
+                assert_eq!(id, "github");
+                assert_eq!(account.as_deref(), Some("alice"));
+                assert!(callback_url.is_none());
+            }
+            _ => panic!("mcp auth begins a flow"),
+        }
+        match parse(&[
+            "openbutler",
+            "mcp",
+            "auth",
+            "github",
+            "--callback-url",
+            "http://127.0.0.1:8319/oauth/callback?code=abc",
+        ])
+        .command
+        {
+            Some(Command::Mcp {
+                command:
+                    Some(McpCommand::Auth {
+                        id, callback_url, ..
+                    }),
+            }) => {
+                assert_eq!(id, "github");
+                assert_eq!(
+                    callback_url.as_deref(),
+                    Some("http://127.0.0.1:8319/oauth/callback?code=abc")
+                );
+            }
+            _ => panic!("mcp auth completes from the callback"),
+        }
         // Neither transport is a usage error, and mixing them is too.
         assert!(
             Cli::try_parse_from(["openbutler", "mcp", "add", "x"]).is_err(),

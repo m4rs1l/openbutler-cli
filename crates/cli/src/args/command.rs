@@ -544,6 +544,12 @@ pub enum ModelsCommand {
 /// Definitions are per-account on the daemon; writes are
 /// trusted-local (the daemon's exposure decides), reads open.
 #[derive(Debug, Clone, clap::Subcommand)]
+// The clap tree owns the variant shape; the parse runs once per
+// invocation, so boxing the large Add payload buys nothing.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "clap owns the shape and the value is dropped after one dispatch"
+)]
 pub enum McpCommand {
     /// List one account's MCP servers (the caller's own by default).
     List {
@@ -587,6 +593,40 @@ pub enum McpCommand {
         /// One header reference NAME=VAR (repeatable).
         #[arg(long = "header", value_name = "NAME=VAR", requires = "url")]
         headers: Vec<String>,
+        /// Ask the daemon to authorize this HTTP server via OAuth
+        /// 2.1 (`mcp auth` runs the flow; the daemon holds tokens).
+        #[arg(long, requires = "url")]
+        oauth: bool,
+        /// One OAuth scope to request (repeatable; empty means the
+        /// server's advertised set).
+        #[arg(long = "oauth-scope", value_name = "SCOPE", requires = "oauth")]
+        oauth_scopes: Vec<String>,
+        /// Pre-registered OAuth client id, as a host environment
+        /// variable name (the value never travels).
+        #[arg(long = "oauth-client-id-env", value_name = "VAR", requires = "oauth")]
+        oauth_client_id_env: Option<String>,
+        /// Pre-registered OAuth client secret, as a host environment
+        /// variable name (the value never travels).
+        #[arg(
+            long = "oauth-client-secret-env",
+            value_name = "VAR",
+            requires = "oauth"
+        )]
+        oauth_client_secret_env: Option<String>,
+    },
+    /// Authorize one HTTP MCP server through OAuth: prints the
+    /// authorization link, or finishes the flow from the callback
+    /// URL pasted back after approving in a browser.
+    Auth {
+        /// Server id with an `oauth` block in its definition.
+        id: String,
+        /// Target account username (the caller's own by default).
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+        /// The full callback address the browser landed on after
+        /// approval (finishes the flow).
+        #[arg(long = "callback-url", value_name = "URL")]
+        callback_url: Option<String>,
     },
     /// Remove one MCP server definition.
     Remove {

@@ -359,6 +359,10 @@ async fn mcp_add_posts_the_stdio_shape_and_prints_the_host_line() {
                 url: None,
                 transport: None,
                 headers: Vec::new(),
+                oauth: false,
+                oauth_scopes: Vec::new(),
+                oauth_client_id_env: None,
+                oauth_client_secret_env: None,
             }),
         },
         &dir,
@@ -382,7 +386,8 @@ async fn mcp_add_posts_the_http_shape() {
             json!({
                 "transport": "sse",
                 "url": "https://h/mcp",
-                "headers": { "Authorization": "HOST_AUTH" }
+                "headers": { "Authorization": "HOST_AUTH" },
+                "oauth": { "scopes": ["read"] }
             })
         );
         success(
@@ -407,6 +412,10 @@ async fn mcp_add_posts_the_http_shape() {
                 url: Some("https://h/mcp".to_owned()),
                 transport: Some("sse".to_owned()),
                 headers: vec!["Authorization=HOST_AUTH".to_owned()],
+                oauth: true,
+                oauth_scopes: vec!["read".to_owned()],
+                oauth_client_id_env: None,
+                oauth_client_secret_env: None,
             }),
         },
         &dir,
@@ -447,6 +456,76 @@ async fn mcp_remove_posts_id_and_account() {
     .await
     .unwrap();
     assert_eq!(text, "\u{2714} Removed MCP server acme.");
+}
+
+#[tokio::test]
+async fn mcp_auth_begin_prints_the_daemons_url_and_the_finish_command() {
+    let dir = unique_dir("mcp-auth-begin");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "oauth.begin");
+        assert_eq!(request.payload["serverId"], "github");
+        assert_eq!(request.payload["account"], "alice");
+        success(
+            request,
+            json!({ "authorizationUrl": "https://auth.example/authorize?x=1" }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Mcp {
+            command: Some(McpCommand::Auth {
+                id: "github".to_owned(),
+                account: Some("alice".to_owned()),
+                callback_url: None,
+            }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert!(
+        text.contains("https://auth.example/authorize?x=1"),
+        "{text:?}"
+    );
+    assert!(
+        text.contains("openbutler mcp auth github --callback-url <url> --account alice"),
+        "{text:?}"
+    );
+}
+
+#[tokio::test]
+async fn mcp_auth_complete_posts_the_callback_and_prints_the_sentence() {
+    let dir = unique_dir("mcp-auth-complete");
+    let responder: Responder = Arc::new(|request| {
+        assert_eq!(request.action, "oauth.complete");
+        assert_eq!(request.payload["serverId"], "github");
+        assert_eq!(
+            request.payload["callbackUrl"],
+            "http://127.0.0.1:8319/oauth/callback?code=abc&state=s1"
+        );
+        success(
+            request,
+            json!({ "sentence": "Connected github for alice." }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Mcp {
+            command: Some(McpCommand::Auth {
+                id: "github".to_owned(),
+                account: None,
+                callback_url: Some(
+                    "http://127.0.0.1:8319/oauth/callback?code=abc&state=s1".to_owned(),
+                ),
+            }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "Connected github for alice.");
 }
 
 // --- user add ---------------------------------------------------------------
