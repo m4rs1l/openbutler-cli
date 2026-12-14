@@ -484,6 +484,7 @@ mod install_tests {
                         env,
                         cwd,
                         url,
+                        headers,
                     }),
             }) => {
                 assert_eq!(id, "echo");
@@ -492,10 +493,22 @@ mod install_tests {
                 assert_eq!(env, ["TOKEN=HOST_TOKEN"]);
                 assert_eq!(cwd.as_deref(), Some("/tmp/work"));
                 assert!(url.is_none());
+                assert!(headers.is_empty());
             }
             _ => panic!("local mcp add carries the stdio shape"),
         }
-        match parse(&["openbutler", "mcp", "add", "web", "--url", "https://h/mcp"]).command {
+        match parse(&[
+            "openbutler",
+            "mcp",
+            "add",
+            "web",
+            "--url",
+            "http://192.168.1.50:3000/mcp",
+            "--header",
+            "Authorization=LAN_TOKEN",
+        ])
+        .command
+        {
             Some(Command::Mcp {
                 command:
                     Some(LocalMcpCommand::Add {
@@ -504,9 +517,9 @@ mod install_tests {
             }) => {
                 assert_eq!(id, "web");
                 assert!(command.is_none());
-                assert_eq!(url.as_deref(), Some("https://h/mcp"));
+                assert_eq!(url.as_deref(), Some("http://192.168.1.50:3000/mcp"));
             }
-            _ => panic!("local mcp add parses --url so the run can refuse it"),
+            _ => panic!("local mcp add parses the http shape"),
         }
         match parse(&["openbutler", "mcp", "remove", "echo"]).command {
             Some(Command::Mcp {

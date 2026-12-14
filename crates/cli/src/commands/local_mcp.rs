@@ -17,9 +17,10 @@ use crate::CliError;
 use crate::args::LocalMcpCommand;
 use crate::ui;
 
-/// Runs one local `mcp` invocation: HTTP shapes refuse here with
-/// the redirect sentence (no executor call needed), everything
-/// else relays to the executor binary's own verbs.
+/// Runs one local `mcp` invocation. Both shapes relay verbatim
+/// to the executor binary's own verbs: the executor validates
+/// the shape (stdio xor http) and owns every refusal sentence's
+/// facts; this client only carries flags.
 pub async fn run(data_dir: &Path, command: Option<LocalMcpCommand>) -> Result<String, CliError> {
     match command {
         None | Some(LocalMcpCommand::List) => {
@@ -32,38 +33,9 @@ pub async fn run(data_dir: &Path, command: Option<LocalMcpCommand>) -> Result<St
             env,
             cwd,
             url,
+            headers,
         }) => {
-            if url.is_some() {
-                return Err(CliError::Answer(
-                    "HTTP servers are daemon-scope definitions: use `openbutler daemon mcp add <id> --url <url>` instead. This machine's definitions host stdio processes only."
-                        .to_owned(),
-                ));
-            }
-            let Some(command) = command else {
-                return Err(CliError::Answer(
-                    "mcp add needs --command (local servers are stdio processes on this machine)."
-                        .to_owned(),
-                ));
-            };
-            let mut argv = vec![
-                "mcp".to_owned(),
-                "add".to_owned(),
-                id.clone(),
-                "--command".to_owned(),
-                command,
-            ];
-            for arg in &args {
-                argv.push("--arg".to_owned());
-                argv.push(arg.clone());
-            }
-            for pair in &env {
-                argv.push("--env".to_owned());
-                argv.push(pair.clone());
-            }
-            if let Some(cwd) = &cwd {
-                argv.push("--cwd".to_owned());
-                argv.push(cwd.clone());
-            }
+            let argv = add_argv(&id, command, &args, &env, cwd.as_deref(), url, &headers);
             relay(data_dir, argv, Some(id)).await
         }
         Some(LocalMcpCommand::Remove { id }) => {
@@ -75,6 +47,45 @@ pub async fn run(data_dir: &Path, command: Option<LocalMcpCommand>) -> Result<St
             .await
         }
     }
+}
+
+/// The executor-verb argv for one `mcp add`: every provided flag
+/// travels, the executor refuses mismatched shapes itself.
+fn add_argv(
+    id: &str,
+    command: Option<String>,
+    args: &[String],
+    env: &[String],
+    cwd: Option<&str>,
+    url: Option<String>,
+    headers: &[String],
+) -> Vec<String> {
+    let mut argv = vec!["mcp".to_owned(), "add".to_owned(), id.to_owned()];
+    if let Some(command) = command {
+        argv.push("--command".to_owned());
+        argv.push(command);
+    }
+    for arg in args {
+        argv.push("--arg".to_owned());
+        argv.push(arg.clone());
+    }
+    for pair in env {
+        argv.push("--env".to_owned());
+        argv.push(pair.clone());
+    }
+    if let Some(cwd) = cwd {
+        argv.push("--cwd".to_owned());
+        argv.push(cwd.to_owned());
+    }
+    if let Some(url) = url {
+        argv.push("--url".to_owned());
+        argv.push(url);
+    }
+    for pair in headers {
+        argv.push("--header".to_owned());
+        argv.push(pair.clone());
+    }
+    argv
 }
 
 /// One executor-binary round trip: resolve the standalone binary
@@ -142,15 +153,20 @@ fn render_success(
         let rows: Vec<Vec<String>> = servers
             .iter()
             .map(|server| {
-                let mut command = server["command"].as_str().unwrap_or("").to_owned();
-                if let Some(args) = server["args"].as_array() {
-                    for arg in args {
-                        if let Some(arg) = arg.as_str() {
-                            command.push(' ');
-                            command.push_str(arg);
+                let command = if server["transport"].as_str() == Some("http") {
+                    server["url"].as_str().unwrap_or("").to_owned()
+                } else {
+                    let mut command = server["command"].as_str().unwrap_or("").to_owned();
+                    if let Some(args) = server["args"].as_array() {
+                        for arg in args {
+                            if let Some(arg) = arg.as_str() {
+                                command.push(' ');
+                                command.push_str(arg);
+                            }
                         }
                     }
-                }
+                    command
+                };
                 vec![
                     server["id"].as_str().unwrap_or("").to_owned(),
                     command,
@@ -169,9 +185,8 @@ fn render_success(
 }
 
 /// The refusal half: the executor's code becomes this client's
-/// sentence. The HTTP code carries the redirect to the daemon
-/// scope; every other code falls back to the executor's factual
-/// message.
+/// sentence where the client owns words; every other code falls
+/// back to the executor's factual message.
 fn render_error_code(answer: &Value, context_id: Option<&str>) -> String {
     let code = answer.get("code").and_then(Value::as_str).unwrap_or("");
     let message = answer
@@ -179,9 +194,6 @@ fn render_error_code(answer: &Value, context_id: Option<&str>) -> String {
         .and_then(Value::as_str)
         .unwrap_or("the executor refused");
     match code {
-        "http_not_supported_here" => {
-            "HTTP servers are daemon-scope definitions: use `openbutler daemon mcp add <id> --url <url>` instead. This machine's definitions host stdio processes only.".to_owned()
-        }
         "already_exists" => match context_id {
             Some(id) => format!("Hosted MCP server \"{id}\" is already defined on this machine."),
             None => message.to_owned(),
@@ -201,50 +213,68 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
-    async fn a_url_add_refuses_with_the_daemon_redirect_before_any_relay() {
-        let error = run(
-            Path::new("/nonexistent-data-dir"),
-            Some(LocalMcpCommand::Add {
-                id: "web".to_owned(),
-                command: None,
-                args: Vec::new(),
-                env: Vec::new(),
-                cwd: None,
-                url: Some("https://h/mcp".to_owned()),
-            }),
-        )
-        .await
-        .expect_err("http refuses locally");
-        let text = error.to_string();
-        assert!(text.contains("openbutler daemon mcp add"), "{text}");
-        assert!(text.contains("--url"), "{text}");
+    #[test]
+    fn an_http_add_argv_carries_url_and_headers() {
+        let argv = add_argv(
+            "lan",
+            None,
+            &[],
+            &[],
+            None,
+            Some("http://192.168.1.50:3000/mcp".to_owned()),
+            &["Authorization=LAN_TOKEN".to_owned()],
+        );
+        assert_eq!(
+            argv,
+            vec![
+                "mcp",
+                "add",
+                "lan",
+                "--url",
+                "http://192.168.1.50:3000/mcp",
+                "--header",
+                "Authorization=LAN_TOKEN"
+            ]
+        );
     }
 
-    #[tokio::test]
-    async fn an_add_without_command_refuses_locally() {
-        let error = run(
-            Path::new("/nonexistent-data-dir"),
-            Some(LocalMcpCommand::Add {
-                id: "echo".to_owned(),
-                command: None,
-                args: Vec::new(),
-                env: Vec::new(),
-                cwd: None,
-                url: None,
-            }),
-        )
-        .await
-        .expect_err("no command refuses");
-        assert!(error.to_string().contains("--command"), "{error}");
+    #[test]
+    fn a_stdio_add_argv_carries_command_args_env_cwd() {
+        let argv = add_argv(
+            "echo",
+            Some("node".to_owned()),
+            &["server.mjs".to_owned()],
+            &["TOKEN=HOST_TOKEN".to_owned()],
+            Some("/tmp/work"),
+            None,
+            &[],
+        );
+        assert_eq!(
+            argv,
+            vec![
+                "mcp",
+                "add",
+                "echo",
+                "--command",
+                "node",
+                "--arg",
+                "server.mjs",
+                "--env",
+                "TOKEN=HOST_TOKEN",
+                "--cwd",
+                "/tmp/work"
+            ]
+        );
     }
 
     #[test]
     fn error_codes_render_the_clients_sentences() {
-        let http =
-            serde_json::json!({ "ok": false, "code": "http_not_supported_here", "message": "x" });
-        let sentence = render_error_code(&http, None);
-        assert!(sentence.contains("openbutler daemon mcp add"), "{sentence}");
+        let invalid = serde_json::json!({ "ok": false, "code": "invalid_definition", "message": "only http:// urls host locally" });
+        assert_eq!(
+            render_error_code(&invalid, None),
+            "only http:// urls host locally",
+            "unknown codes fall back to the executor's factual message"
+        );
         let limit = serde_json::json!({ "ok": false, "code": "limit_reached", "message": "x" });
         assert!(render_error_code(&limit, None).contains("16"), "cap named");
         let missing = serde_json::json!({ "ok": false, "code": "not_found", "message": "x" });

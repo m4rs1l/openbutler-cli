@@ -664,10 +664,16 @@ pub enum LocalMcpCommand {
         /// Working directory for the hosted server.
         #[arg(long, value_name = "PATH")]
         cwd: Option<String>,
-        /// HTTP servers are daemon-scope definitions; refused here
-        /// with the redirect sentence.
-        #[arg(long = "url", value_name = "URL", hide = true)]
+        /// HTTP transport: the plain http:// address this machine
+        /// dials for the hosted server (its headers resolve from
+        /// this machine's environment at connect time).
+        #[arg(long = "url", value_name = "URL")]
         url: Option<String>,
+        /// One header reference NAME=VAR for the --url shape
+        /// (repeatable; the value is this machine's variable name,
+        /// resolved by the executor at connect time).
+        #[arg(long = "header", value_name = "NAME=VAR", requires = "url")]
+        headers: Vec<String>,
     },
     /// Remove one hosted server definition from this machine.
     Remove {
