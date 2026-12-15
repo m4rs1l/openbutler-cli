@@ -4,7 +4,7 @@
 use crate::args::Command;
 use crate::args::{
     ConfigCommand, DaemonCommand, DeviceCommand, ExecutorCommand, KeysCommand, McpCommand,
-    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, UserCommand,
+    ModelsCommand, NotificationsCommand, OnOff, PolicyCommand, ProvidersCommand, UserCommand,
 };
 use crate::commands;
 use crate::commands::run;
@@ -329,22 +329,38 @@ pub(crate) async fn execute_with(
             };
             commands::keys::run(data_dir, request, ensure).await
         }
-        Command::Permissions {
-            mode,
-            review_timeout,
-            approval_timeout,
-            review_model,
-        } => {
-            commands::permissions::run(
-                data_dir,
-                mode,
+        Command::Policy { command } => match command {
+            Some(PolicyCommand::Set {
+                sandbox,
+                approval,
+                approval_granular,
+                reviewer,
                 review_timeout,
                 approval_timeout,
                 review_model,
-                ensure,
-            )
-            .await
-        }
+                session,
+                host,
+            }) => {
+                commands::policy::set(
+                    data_dir,
+                    commands::policy::SetArgs {
+                        sandbox,
+                        approval,
+                        approval_granular,
+                        reviewer,
+                        review_timeout,
+                        approval_timeout,
+                        review_model,
+                        session,
+                        host,
+                    },
+                    ensure,
+                )
+                .await
+            }
+            None | Some(PolicyCommand::Show) => commands::policy::show(data_dir, ensure).await,
+        },
+        Command::Rules { command } => commands::rules::run(data_dir, command, ensure).await,
         Command::AgentComputer { op } => commands::agent_computer::run(data_dir, op, ensure).await,
         Command::Connect {
             target,
@@ -379,7 +395,20 @@ pub(crate) async fn execute_with(
             session,
             provider,
             model,
+            sandbox,
+            approval,
+            approval_granular,
+            reviewer,
+            yolo,
         } => {
+            let axes = run::run_policy_axes(
+                sandbox.as_deref(),
+                approval.as_deref(),
+                &approval_granular,
+                reviewer.as_deref(),
+                yolo,
+            )
+            .map_err(CliError::Answer)?;
             let mut out = Vec::new();
             let mut err = Vec::new();
             let options = run::RunOptions {
@@ -387,6 +416,9 @@ pub(crate) async fn execute_with(
                 session_id: session,
                 provider_id: provider,
                 model_id: model,
+                sandbox_mode: axes.sandbox_mode,
+                approval_policy: axes.approval_policy,
+                approvals_reviewer: axes.approvals_reviewer,
                 ..run::RunOptions::new(request)
             };
             run::run(data_dir, options, &mut out, &mut err).await?;

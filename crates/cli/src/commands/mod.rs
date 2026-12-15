@@ -22,10 +22,11 @@ pub mod logout;
 pub mod mcp;
 pub mod models;
 pub mod notifications;
-pub mod permissions;
+pub mod policy;
 pub mod prompt;
 pub mod providers;
 pub mod rpc;
+pub mod rules;
 pub mod run;
 pub mod session;
 

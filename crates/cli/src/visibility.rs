@@ -32,10 +32,11 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         "admin" | "user" => Some("users.manage"),
         // The caller's own device sessions: every account holds `self`.
         "device" => Some("self"),
-        // The caller's own sandbox egress: same key, same reason.
-        "sandbox" => Some("self"),
-        // The caller's own identity line: same key, same reason.
-        "whoami" => Some("self"),
+        // The caller's own surfaces: sandbox egress, the identity
+        // line, the policy axes and the command rules. Every
+        // account holds `self`; host-seed writes ride the
+        // daemon-side settings exposure, not this row.
+        "sandbox" | "whoami" | "policy" | "rules" => Some("self"),
         "keys" => Some("keys.manage"),
         "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
         // The operational log, the ledgers and the audit chain.
@@ -43,7 +44,7 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // Host configuration and integrations (the providers add/remove
         // and models rows are gated per child below; this root row is
         // the models surface, which has no read half).
-        "permissions" | "agent-computer" | "models" => Some("settings.manage"),
+        "agent-computer" | "models" => Some("settings.manage"),
         // Reads and sessions: member-visible by their own keys. The
         // providers root is its bare list screen, like config's.
         "info" | "about" | "config" | "usage" | "providers" => Some("status.read"),
@@ -95,6 +96,27 @@ pub fn providers_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "list" => Some("status.read"),
         "add" | "remove" => Some("settings.manage"),
+        _ => None,
+    }
+}
+
+/// The capability a `policy <sub>` row needs: the bare screen and an
+/// own-account/own-session write are the caller's own surface (`self`);
+/// a host-seed write names an action whose daemon-side exposure is
+/// `settings.manage`, and that refusal stays the daemon's sentence -
+/// the row itself stays visible so the caller learns it there.
+pub fn policy_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "show" | "set" => Some("self"),
+        _ => None,
+    }
+}
+
+/// The capability a `rules <sub>` row needs: the caller's own rules,
+/// every account holds `self` (the daemon's identity gate).
+pub fn rules_capability(sub: &str) -> Option<&'static str> {
+    match sub {
+        "list" | "add" | "remove" => Some("self"),
         _ => None,
     }
 }
@@ -206,6 +228,20 @@ pub fn tree_for(keys: Option<&[String]>) -> clap::Command {
         keys,
         providers_capability,
         providers_capability("list"),
+    );
+    hide_children(
+        &mut command,
+        "policy",
+        keys,
+        policy_capability,
+        policy_capability("show"),
+    );
+    hide_children(
+        &mut command,
+        "rules",
+        keys,
+        rules_capability,
+        rules_capability("list"),
     );
     command
 }
@@ -371,6 +407,8 @@ mod tests {
             "device",
             "sessions",
             "run",
+            "policy",
+            "rules",
             "about",
             "connect",
             "notifications",
@@ -391,6 +429,36 @@ mod tests {
             assert!(
                 text.contains(&format!("\n  {shown} ")),
                 "`{shown}` must be visible without a cache:\n{text}"
+            );
+        }
+        // The permissions command is gone by name, not just gated:
+        // `policy` replaced it, so the full tree must not list it.
+        assert!(
+            !text.contains("\n  permissions "),
+            "`permissions` must be absent from help:\n{text}"
+        );
+    }
+
+    /// `policy` and `rules` are own-account surfaces: the `self` key
+    /// every account holds shows them (and their children); without
+    /// it both rows hide, children first.
+    #[test]
+    fn policy_and_rules_map_to_the_self_capability() {
+        assert_eq!(required_capability("policy"), Some("self"));
+        assert_eq!(required_capability("rules"), Some("self"));
+        assert_eq!(policy_capability("show"), Some("self"));
+        assert_eq!(policy_capability("set"), Some("self"));
+        for sub in ["list", "add", "remove"] {
+            assert_eq!(rules_capability(sub), Some("self"));
+        }
+        for parent in ["policy", "rules"] {
+            assert!(
+                parent_hidden(parent, &["notifications".to_owned()]),
+                "`{parent}` must hide itself without `self`"
+            );
+            assert!(
+                !parent_hidden(parent, &["self".to_owned()]),
+                "`{parent}` must stay visible with `self`"
             );
         }
     }
@@ -526,6 +594,22 @@ mod tests {
             assert!(
                 name == "help" || providers_capability(name).is_some(),
                 "providers subcommand `{name}` has no visibility classification"
+            );
+        }
+        let policy = command.find_subcommand("policy").expect("policy row");
+        for row in policy.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || policy_capability(name).is_some(),
+                "policy subcommand `{name}` has no visibility classification"
+            );
+        }
+        let rules = command.find_subcommand("rules").expect("rules row");
+        for row in rules.get_subcommands() {
+            let name = row.get_name();
+            assert!(
+                name == "help" || rules_capability(name).is_some(),
+                "rules subcommand `{name}` has no visibility classification"
             );
         }
     }

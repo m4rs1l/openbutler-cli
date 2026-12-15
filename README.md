@@ -109,7 +109,8 @@ openbutler connect --forget                   # back to the local host
 | `skills` | The global Agent Skills table |
 | `mcp [list\|add\|remove]` | The global MCP server manager |
 | `keys [add <provider>\|list\|remove <provider>]` | Provider API keys in the host's secret store |
-| `permissions [mode]` | The tool-approval posture |
+| `policy [show\|set …]` | The sandbox and approval policy axes (show; set the account seed, a session stamp, or the host seed) |
+| `rules [list\|add … -- TOKENS…\|remove <id>]` | Command-prefix rules for the approval gate |
 | `about` | Version, shell, runtime and configuration paths |
 
 Two rules decide where a command goes:

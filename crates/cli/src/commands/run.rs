@@ -38,6 +38,17 @@ pub struct RunOptions {
     /// Model id to stamp on the fresh chat (`--model`), with
     /// `provider_id` as one pair or not at all.
     pub model_id: Option<String>,
+    /// Sandbox boundary wire spelling (`--sandbox`):
+    /// `read-only`, `workspace-write`, or `danger-full-access`.
+    /// Carried, never decided here.
+    pub sandbox_mode: Option<String>,
+    /// Approval policy wire value (`--approval` plus any
+    /// `--approval-granular` entries, built by [`approval_policy_value`]):
+    /// a string (`on-request` / `never`) or the granular object.
+    pub approval_policy: Option<Value>,
+    /// Approvals reviewer wire spelling (`--reviewer`):
+    /// `user` or `auto-review`.
+    pub approvals_reviewer: Option<String>,
     /// First progress must arrive within this window (legacy 5 seconds).
     pub start_timeout: Duration,
     /// No state change while busy for this long stops the run
@@ -54,10 +65,130 @@ impl RunOptions {
             session_id: None,
             provider_id: None,
             model_id: None,
+            sandbox_mode: None,
+            approval_policy: None,
+            approvals_reviewer: None,
             start_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_secs(600),
         }
     }
+}
+
+/// The granular approval categories: the flag spelling each
+/// `--approval-granular` entry names, and the wire key it lands
+/// on. One table serves the flag parser, the value builder and
+/// their tests, so the spellings cannot drift apart.
+const GRANULAR_CATEGORIES: [(&str, &str); 5] = [
+    ("sandbox-approval", "sandboxApproval"),
+    ("rules", "rules"),
+    ("mcp", "mcp"),
+    ("request-permissions", "requestPermissions"),
+    ("skill-scripts", "skillScripts"),
+];
+
+/// One `--approval-granular` entry, shape-checked: `<category>=<true|false>`
+/// with a category from [`GRANULAR_CATEGORIES`]. Shape only - what a
+/// switch means at the gate is the daemon's, never this client's.
+pub fn parse_granular_entry(entry: &str) -> Result<String, String> {
+    parse_granular(entry).map(|_| entry.to_owned())
+}
+
+/// The wire key and switch of one validated granular entry.
+fn parse_granular(entry: &str) -> Result<(&'static str, bool), String> {
+    let expected = || {
+        format!(
+            "expected <category>=<true|false> with category one of {}",
+            GRANULAR_CATEGORIES
+                .iter()
+                .map(|(flag, _)| *flag)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let (category, value) = entry.split_once('=').ok_or_else(expected)?;
+    let wire_key = GRANULAR_CATEGORIES
+        .iter()
+        .find(|(flag, _)| *flag == category)
+        .map(|(_, wire)| *wire)
+        .ok_or_else(expected)?;
+    let switch = match value {
+        "true" => true,
+        "false" => false,
+        _ => return Err(expected()),
+    };
+    Ok((wire_key, switch))
+}
+
+/// The `approvalPolicy` wire value from the `--approval` flag and
+/// the repeatable `--approval-granular` entries: the plain string
+/// for `on-request` / `never`, or the granular object. Categories
+/// no entry names default to `true` (surface every prompt, the
+/// `on-request` behavior split per category); a repeated category
+/// takes its last entry. Naming entries makes the policy granular,
+/// so entries beside `--approval on-request|never` are refused -
+/// one policy cannot be two shapes at once.
+pub(crate) fn approval_policy_value(
+    approval: Option<&str>,
+    granular: &[String],
+) -> Result<Option<Value>, String> {
+    if granular.is_empty() && approval != Some("granular") {
+        return Ok(approval.map(|policy| json!(policy)));
+    }
+    if let Some(policy @ ("on-request" | "never")) = approval {
+        return Err(format!(
+            "--approval-granular entries make the policy granular and cannot ride beside --approval {policy}; drop one of them."
+        ));
+    }
+    let mut categories = json!({
+        "sandboxApproval": true,
+        "rules": true,
+        "mcp": true,
+        "requestPermissions": true,
+        "skillScripts": true,
+    });
+    for entry in granular {
+        let (wire_key, switch) = parse_granular(entry)?;
+        categories[wire_key] = json!(switch);
+    }
+    Ok(Some(json!({ "granular": categories })))
+}
+
+/// The run flags' policy axes as attach fields, each absent when
+/// its flag was absent. Both `RunOptions` construction sites
+/// (the streaming binary path and the buffered dispatch path)
+/// resolve flags through [`run_policy_axes`], so the two paths
+/// can never stamp different shapes for the same command line.
+pub(crate) struct PolicyAxes {
+    /// `sandboxMode` wire spelling.
+    pub sandbox_mode: Option<String>,
+    /// `approvalPolicy` wire value.
+    pub approval_policy: Option<Value>,
+    /// `approvalsReviewer` wire spelling.
+    pub approvals_reviewer: Option<String>,
+}
+
+/// `--yolo` presets danger-full-access + never (clap already
+/// refuses it beside the explicit axes); otherwise the flags
+/// carry through as given.
+pub(crate) fn run_policy_axes(
+    sandbox: Option<&str>,
+    approval: Option<&str>,
+    granular: &[String],
+    reviewer: Option<&str>,
+    yolo: bool,
+) -> Result<PolicyAxes, String> {
+    if yolo {
+        return Ok(PolicyAxes {
+            sandbox_mode: Some("danger-full-access".to_owned()),
+            approval_policy: Some(json!("never")),
+            approvals_reviewer: reviewer.map(str::to_owned),
+        });
+    }
+    Ok(PolicyAxes {
+        sandbox_mode: sandbox.map(str::to_owned),
+        approval_policy: approval_policy_value(approval, granular)?,
+        approvals_reviewer: reviewer.map(str::to_owned),
+    })
 }
 
 /// The wire spelling of a `--workspace` path: absolute, as the
@@ -116,6 +247,20 @@ pub async fn run(
         if let Some(model) = &options.model_id {
             attach_fields.push(("modelId", json!(model)));
         }
+    }
+    // The policy axes ride either branch: on a fresh chat they
+    // stamp the new session, on a continued one they update its
+    // stamp. Absent axes stamp nothing - the daemon keeps the
+    // stored values. The client carries spellings only; whether
+    // a value is allowed anywhere is the daemon's sentence.
+    if let Some(sandbox) = &options.sandbox_mode {
+        attach_fields.push(("sandboxMode", json!(sandbox)));
+    }
+    if let Some(policy) = &options.approval_policy {
+        attach_fields.push(("approvalPolicy", policy.clone()));
+    }
+    if let Some(reviewer) = &options.approvals_reviewer {
+        attach_fields.push(("approvalsReviewer", json!(reviewer)));
     }
     let attach = crate::commands::rpc::shaped("attach", attach_fields);
     let attach_value = crate::commands::rpc::call_request(&mut client, attach).await?;
@@ -490,5 +635,106 @@ impl Render {
         }
         self.last_assistant = Some(index);
         self.assistant.insert(index, text.clone());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn granular_entries_validate_shape_only() {
+        for valid in [
+            "sandbox-approval=false",
+            "rules=true",
+            "mcp=false",
+            "request-permissions=true",
+            "skill-scripts=false",
+        ] {
+            assert_eq!(parse_granular_entry(valid).unwrap(), valid);
+        }
+        for invalid in [
+            "rules",
+            "rules=",
+            "rules=yes",
+            "rules=TRUE",
+            "other=true",
+            "=true",
+            "rules=true=false",
+        ] {
+            let error = parse_granular_entry(invalid).unwrap_err();
+            assert!(
+                error.contains("sandbox-approval")
+                    && error.contains("request-permissions")
+                    && error.contains("skill-scripts"),
+                "the refusal names the categories: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn approval_value_is_the_string_or_the_granular_object() {
+        assert_eq!(approval_policy_value(None, &[]).unwrap(), None);
+        assert_eq!(
+            approval_policy_value(Some("on-request"), &[]).unwrap(),
+            Some(json!("on-request"))
+        );
+        assert_eq!(
+            approval_policy_value(Some("never"), &[]).unwrap(),
+            Some(json!("never"))
+        );
+        // Granular with no entries: every category surfaces.
+        assert_eq!(
+            approval_policy_value(Some("granular"), &[]).unwrap(),
+            Some(json!({ "granular": {
+                "sandboxApproval": true, "rules": true, "mcp": true,
+                "requestPermissions": true, "skillScripts": true
+            } }))
+        );
+        // Entries alone (or beside `granular`) flip only the named
+        // categories; a repeated category takes its last entry.
+        let entries = vec![
+            "rules=false".to_owned(),
+            "mcp=false".to_owned(),
+            "rules=true".to_owned(),
+        ];
+        assert_eq!(
+            approval_policy_value(Some("granular"), &entries).unwrap(),
+            Some(json!({ "granular": {
+                "sandboxApproval": true, "rules": true, "mcp": false,
+                "requestPermissions": true, "skillScripts": true
+            } }))
+        );
+        assert_eq!(
+            approval_policy_value(None, &entries).unwrap(),
+            approval_policy_value(Some("granular"), &entries).unwrap()
+        );
+        // Entries beside a plain policy are two shapes at once.
+        for plain in ["on-request", "never"] {
+            let error = approval_policy_value(Some(plain), &entries).unwrap_err();
+            assert!(error.contains("--approval-granular"), "{error}");
+            assert!(error.contains(plain), "{error}");
+        }
+    }
+
+    #[test]
+    fn yolo_presets_danger_and_never_and_keeps_the_reviewer() {
+        let axes = run_policy_axes(None, None, &[], Some("auto-review"), true).unwrap();
+        assert_eq!(axes.sandbox_mode.as_deref(), Some("danger-full-access"));
+        assert_eq!(axes.approval_policy, Some(json!("never")));
+        assert_eq!(axes.approvals_reviewer.as_deref(), Some("auto-review"));
+        // Without yolo the flags carry through untouched.
+        let axes = run_policy_axes(
+            Some("read-only"),
+            Some("on-request"),
+            &[],
+            Some("user"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(axes.sandbox_mode.as_deref(), Some("read-only"));
+        assert_eq!(axes.approval_policy, Some(json!("on-request")));
+        assert_eq!(axes.approvals_reviewer.as_deref(), Some("user"));
     }
 }

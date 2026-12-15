@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use openbutler_cli::{
     ActionsCommand, CliError, Command, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
-    McpCommand, ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SessionsCommand,
-    UserCommand, commands, execute,
+    McpCommand, ModelsCommand, NotificationsCommand, OnOff, PolicyCommand, ProvidersCommand,
+    RulesCommand, SessionsCommand, UserCommand, commands, execute,
 };
 use openbutler_client::remote;
 use openbutler_protocol::{
@@ -411,6 +411,9 @@ fn run_meta(id: &str) -> openbutler_protocol::session::view::SessionMeta {
         key_positions: Some(Default::default()),
         has_user_message: None,
         automatic_wake_held: None,
+        sandbox_mode: None,
+        approval_policy: None,
+        approvals_reviewer: None,
         preview: None,
         first_user_message: None,
         last_assistant_message: None,
@@ -435,7 +438,9 @@ fn run_runtime() -> openbutler_protocol::RuntimeViewData {
         reasoning_preference: String::new(),
         show_reasoning_default: false,
         reasoning_titles: None,
-        approval_mode: None,
+        sandbox_mode: None,
+        approval_policy: None,
+        approvals_reviewer: None,
     }
 }
 fn run_state(busy: bool) -> openbutler_protocol::session::run::RunState {
@@ -648,28 +653,44 @@ fn usage_report(label: &str, days: Value, summary: Value, lines: Vec<&str>) -> V
         "lines": lines,
     })
 }
-fn permissions_command(
-    mode: Option<&str>,
-    review_timeout: Option<u64>,
-    approval_timeout: Option<u64>,
-    review_model: Option<&str>,
-) -> Command {
-    Command::Permissions {
-        mode: mode.map(str::to_owned),
-        review_timeout,
-        approval_timeout,
-        review_model: review_model.map(str::to_owned),
+fn empty_policy_set() -> commands::policy::SetArgs {
+    commands::policy::SetArgs {
+        sandbox: None,
+        approval: None,
+        approval_granular: Vec::new(),
+        reviewer: None,
+        review_timeout: None,
+        approval_timeout: None,
+        review_model: None,
+        session: None,
+        host: false,
     }
 }
-fn permissions_defaults() -> Value {
+fn policy_set_command(set: commands::policy::SetArgs) -> Command {
+    Command::Policy {
+        command: Some(PolicyCommand::Set {
+            sandbox: set.sandbox,
+            approval: set.approval,
+            approval_granular: set.approval_granular,
+            reviewer: set.reviewer,
+            review_timeout: set.review_timeout,
+            approval_timeout: set.approval_timeout,
+            review_model: set.review_model,
+            session: set.session,
+            host: set.host,
+        }),
+    }
+}
+fn policy_defaults() -> Value {
     json!({
         "lines": [
-            { "tone": "plain", "text": "  Current mode           Workspace (default)" },
-            { "tone": "plain", "text": "  Auto-review timeout    15 seconds (default)" },
+            { "tone": "plain", "text": "  Sandbox mode           Workspace-write" },
+            { "tone": "plain", "text": "  Approval policy        On request" },
+            { "tone": "plain", "text": "  Approvals reviewer     User" },
+            { "tone": "plain", "text": "  Review timeout         15 seconds (default)" },
             { "tone": "plain", "text": "  Approval timeout       120 seconds (default)" },
-            { "tone": "plain", "text": "  Auto-review model      (main model)" },
-            { "tone": "info", "text": "Workspace paths run without prompts. Auto-review asks the selected model about actions outside the workspace." },
-            { "tone": "info", "text": "Use `openbutler permissions full-access` to disable tool permission prompts." }
+            { "tone": "plain", "text": "  Review model           (main model)" },
+            { "tone": "info", "text": "Set the account seed with: openbutler policy set --sandbox read-only" }
         ]
     })
 }

@@ -147,6 +147,50 @@ pub enum Command {
             conflicts_with = "session"
         )]
         model: Option<String>,
+        /// Sandbox boundary to stamp on this chat (the daemon
+        /// resolves and persists it; this client only carries the
+        /// value). Works on a fresh chat and on a continued
+        /// `--session` alike (it updates the stamp).
+        #[arg(
+            long,
+            value_name = "MODE",
+            value_parser = ["read-only", "workspace-write", "danger-full-access"]
+        )]
+        sandbox: Option<String>,
+        /// Approval policy to stamp: on-request, never, or granular
+        /// (pair with repeatable --approval-granular; granular alone
+        /// defaults every category to true).
+        #[arg(
+            long,
+            value_name = "POLICY",
+            value_parser = ["on-request", "never", "granular"]
+        )]
+        approval: Option<String>,
+        /// One granular approval category switch, repeatable:
+        /// sandbox-approval|rules|mcp|request-permissions|skill-scripts
+        /// =true|false (true surfaces the prompt, false auto-rejects
+        /// it). Naming categories makes the policy granular.
+        #[arg(
+            long = "approval-granular",
+            value_name = "CATEGORY=true|false",
+            value_parser = crate::commands::run::parse_granular_entry
+        )]
+        approval_granular: Vec<String>,
+        /// Who answers a surfaced prompt: user (you) or auto-review.
+        #[arg(
+            long,
+            value_name = "REVIEWER",
+            value_parser = ["user", "auto-review"]
+        )]
+        reviewer: Option<String>,
+        /// Shorthand for --sandbox danger-full-access --approval
+        /// never. Conflicts with --sandbox, --approval and
+        /// --approval-granular (a parse error).
+        #[arg(
+            long,
+            conflicts_with_all = ["sandbox", "approval", "approval_granular"]
+        )]
+        yolo: bool,
     },
     /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
     Daemon {
@@ -354,19 +398,18 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<KeysCommand>,
     },
-    /// The approval rules: mode, timeouts, reviewer model.
-    Permissions {
-        /// workspace | auto-review | full-access (bare: show the current one).
-        mode: Option<String>,
-        /// Auto-review verdict timeout in seconds (5-600).
-        #[arg(long, value_name = "SECONDS")]
-        review_timeout: Option<u64>,
-        /// Tool-approval timeout in seconds (5-600).
-        #[arg(long, value_name = "SECONDS")]
-        approval_timeout: Option<u64>,
-        /// Reviewer model `<provider>/<model>`, or `none` for the main model.
-        #[arg(long, value_name = "PROVIDER/MODEL")]
-        review_model: Option<String>,
+    /// The sandbox and approval policy axes (bare: show, through
+    /// the daemon's composed screen).
+    Policy {
+        /// The policy operation (bare `policy` shows).
+        #[command(subcommand)]
+        command: Option<PolicyCommand>,
+    },
+    /// Command-prefix rules for the approval gate (bare: list).
+    Rules {
+        /// The rules operation (bare `rules` lists).
+        #[command(subcommand)]
+        command: Option<RulesCommand>,
     },
     /// The agent computer (per-account docker containers): enable,
     /// disable or remove the feature (bare: the status screen).
@@ -721,6 +764,131 @@ pub enum AllowlistCommand {
     Add { domain: String },
     /// Remove one domain from the allowlist.
     Remove { domain: String },
+}
+
+/// `openbutler policy` subcommands: the sandbox/approval axes.
+/// Bare shows the composed effective state; `set` writes axes by
+/// flag shape (account seed by default, `--session` for a stamp,
+/// host seed with `--host`). The daemon decides every write; this
+/// client only relays the action the flags name.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum PolicyCommand {
+    /// Show the composed policy state (the bare `policy` screen).
+    Show,
+    /// Write policy values. Routing by flag shape: `--session <id>`
+    /// stamps that session (axes only); `--host`, or any of
+    /// --review-timeout / --approval-timeout / --review-model,
+    /// writes the host seed; otherwise the axes write the account
+    /// seed. At least one value flag is required.
+    #[command(group(clap::ArgGroup::new("policy_set_values").args([
+        "sandbox",
+        "approval",
+        "approval_granular",
+        "reviewer",
+        "review_timeout",
+        "approval_timeout",
+        "review_model"
+    ]).multiple(true).required(true)))]
+    Set {
+        /// Sandbox boundary: read-only | workspace-write |
+        /// danger-full-access.
+        #[arg(
+            long,
+            value_name = "MODE",
+            value_parser = ["read-only", "workspace-write", "danger-full-access"]
+        )]
+        sandbox: Option<String>,
+        /// Approval policy: on-request | never | granular.
+        #[arg(
+            long,
+            value_name = "POLICY",
+            value_parser = ["on-request", "never", "granular"]
+        )]
+        approval: Option<String>,
+        /// One granular approval category switch (repeatable), as on
+        /// `run --approval-granular`.
+        #[arg(
+            long = "approval-granular",
+            value_name = "CATEGORY=true|false",
+            value_parser = crate::commands::run::parse_granular_entry
+        )]
+        approval_granular: Vec<String>,
+        /// Who answers a surfaced prompt: user | auto-review.
+        #[arg(
+            long,
+            value_name = "REVIEWER",
+            value_parser = ["user", "auto-review"]
+        )]
+        reviewer: Option<String>,
+        /// Auto-review verdict timeout in seconds (host seed; the
+        /// daemon owns the range ladder).
+        #[arg(long, value_name = "SECONDS", conflicts_with = "session")]
+        review_timeout: Option<u64>,
+        /// Tool-approval timeout in seconds (host seed).
+        #[arg(long, value_name = "SECONDS", conflicts_with = "session")]
+        approval_timeout: Option<u64>,
+        /// Reviewer model `<provider>/<model>`, or `none` for the
+        /// main model (host seed).
+        #[arg(long, value_name = "PROVIDER/MODEL", conflicts_with = "session")]
+        review_model: Option<String>,
+        /// Write the stamp onto this session instead of a seed.
+        #[arg(long, value_name = "ID", conflicts_with = "host")]
+        session: Option<String>,
+        /// Write the host seed (settings.set-policy). The daemon
+        /// refuses callers without the settings capability in its
+        /// own sentence; naming any host-seed timeout flag above
+        /// also routes here.
+        #[arg(long, conflicts_with = "session")]
+        host: bool,
+    },
+}
+
+/// `openbutler rules` subcommands: per-account command-prefix
+/// rules, relayed to `rules.manage`. The daemon owns matching,
+/// storage and every refusal sentence.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum RulesCommand {
+    /// List rules (bare `rules` lists).
+    List {
+        /// Account username whose rules to list (the caller's own
+        /// by default; the daemon refuses naming another account
+        /// unless the caller is the machine identity).
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+    },
+    /// Add one command-prefix rule. The pattern is every token
+    /// after `--`, in order: each token is one pattern position
+    /// holding that literal (for example
+    /// `rules add --decision prompt -- git status`).
+    Add {
+        /// What the gate does when the pattern matches: allow (run
+        /// without asking), prompt (ask), or forbidden (refuse).
+        #[arg(long, value_name = "DECISION", value_parser = ["allow", "prompt", "forbidden"])]
+        decision: String,
+        /// Why this rule exists; the daemon quotes it when a
+        /// forbidden rule refuses a call.
+        #[arg(long, value_name = "TEXT")]
+        justification: Option<String>,
+        /// Account username the rule belongs to (the caller's own
+        /// by default; machine callers only, daemon-decided).
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+        /// The pattern tokens, after `--`: `git status` is the
+        /// two positions `git`, `status`. Tokens may start with a
+        /// hyphen (for example `-rf`).
+        #[arg(value_name = "TOKENS", required = true, allow_hyphen_values = true)]
+        tokens: Vec<String>,
+    },
+    /// Remove one rule by the id `rules list` printed.
+    Remove {
+        /// The rule id `rules list` printed.
+        #[arg(value_name = "RULE_ID")]
+        rule_id: String,
+        /// Account username whose rule to remove (the caller's own
+        /// by default; machine callers only, daemon-decided).
+        #[arg(long, value_name = "USERNAME")]
+        account: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]

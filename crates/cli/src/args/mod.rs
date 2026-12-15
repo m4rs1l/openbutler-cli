@@ -6,8 +6,8 @@ mod command;
 pub use command::{
     ActionsCommand, AllowlistCommand, BackupCommand, Command, ConfigCommand, DaemonCommand,
     DeviceCommand, EventsCommand, ExecutorCommand, KeysCommand, LocalMcpCommand, McpCommand,
-    ModelsCommand, NotificationsCommand, OnOff, ProvidersCommand, SandboxCommand, SessionsCommand,
-    UserCommand,
+    ModelsCommand, NotificationsCommand, OnOff, PolicyCommand, ProvidersCommand, RulesCommand,
+    SandboxCommand, SessionsCommand, UserCommand,
 };
 
 use clap::Parser;
@@ -67,8 +67,8 @@ pub fn identity() -> String {
 mod install_tests {
     use super::{
         AllowlistCommand, BackupCommand, Cli, Command, DaemonCommand, DeviceCommand,
-        LocalMcpCommand, McpCommand, ModelsCommand, NotificationsCommand, ProvidersCommand,
-        SandboxCommand, UserCommand,
+        LocalMcpCommand, McpCommand, ModelsCommand, NotificationsCommand, PolicyCommand,
+        ProvidersCommand, RulesCommand, SandboxCommand, UserCommand,
     };
     use clap::Parser;
 
@@ -101,6 +101,18 @@ mod install_tests {
         use clap::Parser;
         let error = match Cli::try_parse_from(["openbutler", "logs"]) {
             Ok(_) => panic!("`logs` was removed; `log` owns the log surface now"),
+            Err(error) => error,
+        };
+        let text = error.to_string();
+        assert!(text.contains("unrecognized subcommand"), "{text}");
+    }
+
+    /// The permissions command is gone by name: `policy` replaced it,
+    /// so the old verb must not parse (pinned by absence, like `admin`).
+    #[test]
+    fn permissions_command_is_gone() {
+        let error = match Cli::try_parse_from(["openbutler", "permissions", "full-access"]) {
+            Ok(_) => panic!("`permissions` was removed; `policy` owns the axes now"),
             Err(error) => error,
         };
         let text = error.to_string();
@@ -321,6 +333,374 @@ mod install_tests {
             .is_err(),
             "the pair conflicts with --session"
         );
+    }
+
+    /// The run policy flags parse as closed shapes beside any
+    /// session choice, and `--yolo` refuses beside the explicit axes.
+    #[test]
+    fn run_policy_flags_parse_and_yolo_conflicts() {
+        match parse(&[
+            "openbutler",
+            "run",
+            "hi",
+            "--sandbox",
+            "danger-full-access",
+            "--approval",
+            "granular",
+            "--approval-granular",
+            "rules=false",
+            "--approval-granular",
+            "mcp=true",
+            "--reviewer",
+            "auto-review",
+        ])
+        .command
+        {
+            Some(Command::Run {
+                sandbox: Some(sandbox),
+                approval: Some(approval),
+                approval_granular,
+                reviewer: Some(reviewer),
+                yolo: false,
+                ..
+            }) => {
+                assert_eq!(sandbox, "danger-full-access");
+                assert_eq!(approval, "granular");
+                assert_eq!(approval_granular, ["rules=false", "mcp=true"]);
+                assert_eq!(reviewer, "auto-review");
+            }
+            other => panic!("the policy flags parse together, got {other:?}"),
+        }
+        // The axes never conflict with a continued session.
+        match parse(&[
+            "openbutler",
+            "run",
+            "hi",
+            "--session",
+            "ses-1",
+            "--sandbox",
+            "read-only",
+        ])
+        .command
+        {
+            Some(Command::Run {
+                session: Some(session),
+                sandbox: Some(sandbox),
+                yolo: false,
+                ..
+            }) => {
+                assert_eq!(session, "ses-1");
+                assert_eq!(sandbox, "read-only");
+            }
+            other => panic!("axes ride a continued session, got {other:?}"),
+        }
+        match parse(&["openbutler", "run", "hi", "--session", "ses-1", "--yolo"]).command {
+            Some(Command::Run {
+                session: Some(session),
+                yolo: true,
+                ..
+            }) => assert_eq!(session, "ses-1"),
+            other => panic!("--yolo rides a continued session, got {other:?}"),
+        }
+        assert!(
+            Cli::try_parse_from(["openbutler", "run", "hi", "--yolo", "--sandbox", "never"])
+                .is_err(),
+            "--yolo with --sandbox is a parse error"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "run",
+                "hi",
+                "--yolo",
+                "--sandbox",
+                "read-only"
+            ])
+            .is_err(),
+            "--yolo with a real --sandbox value is a parse error"
+        );
+        assert!(
+            Cli::try_parse_from(["openbutler", "run", "hi", "--yolo", "--approval", "never"])
+                .is_err(),
+            "--yolo with --approval is a parse error"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "run",
+                "hi",
+                "--yolo",
+                "--approval-granular",
+                "rules=false"
+            ])
+            .is_err(),
+            "--yolo with --approval-granular is a parse error"
+        );
+        // Closed shapes: unknown values and malformed granular
+        // entries refuse at parse, never reach a daemon.
+        for arguments in [
+            vec!["openbutler", "run", "hi", "--sandbox", "wide-open"],
+            vec!["openbutler", "run", "hi", "--approval", "sometimes"],
+            vec!["openbutler", "run", "hi", "--reviewer", "robot"],
+            vec![
+                "openbutler",
+                "run",
+                "hi",
+                "--approval-granular",
+                "other=true",
+            ],
+            vec![
+                "openbutler",
+                "run",
+                "hi",
+                "--approval-granular",
+                "rules=yes",
+            ],
+            vec!["openbutler", "run", "hi", "--approval-granular", "rules"],
+        ] {
+            assert!(
+                Cli::try_parse_from(arguments.clone()).is_err(),
+                "{arguments:?} must refuse at parse"
+            );
+        }
+    }
+
+    /// The policy family parses: bare shows, set needs a value, and
+    /// the routing flags refuse the shapes no payload can carry.
+    #[test]
+    fn policy_family_parses() {
+        match parse(&["openbutler", "policy"]).command {
+            Some(Command::Policy { command: None }) => {}
+            _ => panic!("bare policy shows"),
+        }
+        match parse(&["openbutler", "policy", "show"]).command {
+            Some(Command::Policy {
+                command: Some(PolicyCommand::Show),
+            }) => {}
+            _ => panic!("policy show shows"),
+        }
+        match parse(&[
+            "openbutler",
+            "policy",
+            "set",
+            "--sandbox",
+            "read-only",
+            "--approval-granular",
+            "rules=false",
+            "--reviewer",
+            "user",
+        ])
+        .command
+        {
+            Some(Command::Policy {
+                command:
+                    Some(PolicyCommand::Set {
+                        sandbox: Some(sandbox),
+                        approval: None,
+                        approval_granular,
+                        reviewer: Some(reviewer),
+                        review_timeout: None,
+                        approval_timeout: None,
+                        review_model: None,
+                        session: None,
+                        host: false,
+                    }),
+            }) => {
+                assert_eq!(sandbox, "read-only");
+                assert_eq!(approval_granular, ["rules=false"]);
+                assert_eq!(reviewer, "user");
+            }
+            _ => panic!("policy set carries the axes"),
+        }
+        match parse(&[
+            "openbutler",
+            "policy",
+            "set",
+            "--session",
+            "ses-1",
+            "--approval",
+            "never",
+        ])
+        .command
+        {
+            Some(Command::Policy {
+                command:
+                    Some(PolicyCommand::Set {
+                        session: Some(session),
+                        approval: Some(approval),
+                        ..
+                    }),
+            }) => {
+                assert_eq!(session, "ses-1");
+                assert_eq!(approval, "never");
+            }
+            _ => panic!("policy set --session carries the stamp target"),
+        }
+        match parse(&[
+            "openbutler",
+            "policy",
+            "set",
+            "--host",
+            "--review-timeout",
+            "45",
+            "--review-model",
+            "mock/model-x",
+        ])
+        .command
+        {
+            Some(Command::Policy {
+                command:
+                    Some(PolicyCommand::Set {
+                        host: true,
+                        review_timeout: Some(45),
+                        review_model: Some(model),
+                        ..
+                    }),
+            }) => assert_eq!(model, "mock/model-x"),
+            _ => panic!("policy set --host carries the host-seed fields"),
+        }
+        // No value at all (the routing flags alone do not count).
+        for arguments in [
+            vec!["openbutler", "policy", "set"],
+            vec!["openbutler", "policy", "set", "--session", "ses-1"],
+            vec!["openbutler", "policy", "set", "--host"],
+        ] {
+            assert!(
+                Cli::try_parse_from(arguments.clone()).is_err(),
+                "{arguments:?} must refuse at parse: set needs a value"
+            );
+        }
+        // A stamp cannot carry host-seed fields.
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "policy",
+                "set",
+                "--session",
+                "ses-1",
+                "--sandbox",
+                "read-only",
+                "--review-timeout",
+                "45",
+            ])
+            .is_err(),
+            "--review-timeout conflicts with --session"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "openbutler",
+                "policy",
+                "set",
+                "--session",
+                "ses-1",
+                "--sandbox",
+                "read-only",
+                "--host",
+            ])
+            .is_err(),
+            "--host conflicts with --session"
+        );
+    }
+
+    /// The rules family parses: bare lists, add takes its tokens
+    /// after `--` (hyphens included), remove takes the printed id.
+    #[test]
+    fn rules_family_parses() {
+        match parse(&["openbutler", "rules"]).command {
+            Some(Command::Rules { command: None }) => {}
+            _ => panic!("bare rules lists"),
+        }
+        match parse(&["openbutler", "rules", "list", "--account", "alice"]).command {
+            Some(Command::Rules {
+                command:
+                    Some(RulesCommand::List {
+                        account: Some(account),
+                    }),
+            }) => assert_eq!(account, "alice"),
+            _ => panic!("rules list carries the account"),
+        }
+        match parse(&[
+            "openbutler",
+            "rules",
+            "add",
+            "--decision",
+            "prompt",
+            "--justification",
+            "ask first",
+            "--",
+            "git",
+            "status",
+        ])
+        .command
+        {
+            Some(Command::Rules {
+                command:
+                    Some(RulesCommand::Add {
+                        decision,
+                        justification: Some(justification),
+                        account: None,
+                        tokens,
+                    }),
+            }) => {
+                assert_eq!(decision, "prompt");
+                assert_eq!(justification, "ask first");
+                assert_eq!(tokens, ["git", "status"]);
+            }
+            _ => panic!("rules add carries decision, justification, tokens"),
+        }
+        match parse(&[
+            "openbutler",
+            "rules",
+            "add",
+            "--decision",
+            "forbidden",
+            "--",
+            "rm",
+            "-rf",
+            "/",
+        ])
+        .command
+        {
+            Some(Command::Rules {
+                command:
+                    Some(RulesCommand::Add {
+                        decision, tokens, ..
+                    }),
+            }) => {
+                assert_eq!(decision, "forbidden");
+                assert_eq!(tokens, ["rm", "-rf", "/"]);
+            }
+            _ => panic!("hyphen tokens ride after --"),
+        }
+        match parse(&["openbutler", "rules", "remove", "rule-1"]).command {
+            Some(Command::Rules {
+                command:
+                    Some(RulesCommand::Remove {
+                        rule_id,
+                        account: None,
+                    }),
+            }) => assert_eq!(rule_id, "rule-1"),
+            _ => panic!("rules remove carries the id"),
+        }
+        for arguments in [
+            vec!["openbutler", "rules", "add", "--decision", "prompt"],
+            vec!["openbutler", "rules", "add", "--", "git"],
+            vec![
+                "openbutler",
+                "rules",
+                "add",
+                "--decision",
+                "shrug",
+                "--",
+                "git",
+            ],
+            vec!["openbutler", "rules", "remove"],
+        ] {
+            assert!(
+                Cli::try_parse_from(arguments.clone()).is_err(),
+                "{arguments:?} must refuse at parse"
+            );
+        }
     }
 
     /// The mcp family parses one-shot shapes only: bare lists, add

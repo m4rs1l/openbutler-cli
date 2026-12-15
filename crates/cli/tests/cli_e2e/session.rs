@@ -1008,6 +1008,12 @@ async fn a_plain_run_sends_no_workspace_root() {
                     && request.payload.get("modelId").is_none(),
                 "the default run stamps no pair: there is no default to fall back to"
             );
+            assert!(
+                request.payload.get("sandboxMode").is_none()
+                    && request.payload.get("approvalPolicy").is_none()
+                    && request.payload.get("approvalsReviewer").is_none(),
+                "the default run stamps no policy axes: the seeds resolve daemon-side"
+            );
             assert_eq!(request.payload.get("newChatSession"), Some(&json!(true)));
             success(request, attach_fixture())
         }
@@ -1027,6 +1033,160 @@ async fn a_plain_run_sends_no_workspace_root() {
         openbutler_cli::commands::run::RunOptions::new("say hello"),
         &mut out,
         &mut err,
+    )
+    .await
+    .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
+async fn a_run_with_policy_axes_stamps_them_on_the_fresh_chat() {
+    let dir = unique_dir("run-policy-fresh");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert_eq!(
+                request.payload.get("sandboxMode").and_then(Value::as_str),
+                Some("read-only"),
+                "the sandbox axis travels on attach"
+            );
+            assert_eq!(
+                request.payload.get("approvalPolicy"),
+                Some(&json!({ "granular": {
+                    "sandboxApproval": true, "rules": false, "mcp": true,
+                    "requestPermissions": true, "skillScripts": true
+                } })),
+                "the granular object travels whole"
+            );
+            assert_eq!(
+                request
+                    .payload
+                    .get("approvalsReviewer")
+                    .and_then(Value::as_str),
+                Some("auto-review")
+            );
+            assert_eq!(request.payload.get("newChatSession"), Some(&json!(true)));
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let options = openbutler_cli::commands::run::RunOptions {
+        sandbox_mode: Some("read-only".to_owned()),
+        approval_policy: Some(json!({ "granular": {
+            "sandboxApproval": true, "rules": false, "mcp": true,
+            "requestPermissions": true, "skillScripts": true
+        } })),
+        approvals_reviewer: Some("auto-review".to_owned()),
+        ..openbutler_cli::commands::run::RunOptions::new("say hello")
+    };
+    let error = openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
+async fn a_run_with_policy_axes_updates_a_continued_sessions_stamp() {
+    let dir = unique_dir("run-policy-continued");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert_eq!(
+                request.payload.get("chatSessionId").and_then(Value::as_str),
+                Some("ses-existing")
+            );
+            assert!(request.payload.get("newChatSession").is_none());
+            assert_eq!(
+                request.payload.get("sandboxMode").and_then(Value::as_str),
+                Some("danger-full-access"),
+                "the axes ride past the continued-session branch and update the stamp"
+            );
+            assert_eq!(
+                request
+                    .payload
+                    .get("approvalPolicy")
+                    .and_then(Value::as_str),
+                Some("never")
+            );
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let options = openbutler_cli::commands::run::RunOptions {
+        session_id: Some("ses-existing".to_owned()),
+        sandbox_mode: Some("danger-full-access".to_owned()),
+        approval_policy: Some(json!("never")),
+        ..openbutler_cli::commands::run::RunOptions::new("say hello")
+    };
+    let error = openbutler_cli::commands::run::run(&dir, options, &mut out, &mut err)
+        .await
+        .expect_err("the refusal ends the run after attach");
+    assert!(error.to_string().contains("stop after attach"), "{error}");
+}
+
+#[tokio::test]
+async fn a_dispatched_yolo_run_presets_danger_and_never_on_attach() {
+    let dir = unique_dir("run-yolo-dispatch");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| match request.action.as_str() {
+        "attach" => {
+            assert_eq!(
+                request.payload.get("sandboxMode").and_then(Value::as_str),
+                Some("danger-full-access"),
+                "--yolo presets the sandbox axis at dispatch, the one helper both paths share"
+            );
+            assert_eq!(
+                request
+                    .payload
+                    .get("approvalPolicy")
+                    .and_then(Value::as_str),
+                Some("never")
+            );
+            assert!(
+                request.payload.get("approvalsReviewer").is_none(),
+                "no reviewer flag, no reviewer axis"
+            );
+            success(request, attach_fixture())
+        }
+        "session.send" => DaemonResponse::Failure {
+            version: DAEMON_PROTOCOL_VERSION,
+            id: request.id.clone(),
+            ok: false,
+            error: "stop after attach".to_owned(),
+        },
+        other => panic!("unexpected action {other}"),
+    });
+    let _server = serve(&dir, responder);
+
+    let error = execute(
+        Command::Run {
+            request: "say hello".to_owned(),
+            workspace: None,
+            session: None,
+            provider: None,
+            model: None,
+            sandbox: None,
+            approval: None,
+            approval_granular: Vec::new(),
+            reviewer: None,
+            yolo: true,
+        },
+        &dir,
     )
     .await
     .expect_err("the refusal ends the run after attach");

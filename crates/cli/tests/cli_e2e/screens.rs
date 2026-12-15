@@ -489,42 +489,35 @@ async fn list_models_prints_the_hosts_lines_and_carries_the_flags() {
     );
 }
 
-// --------------------------------------------------- permissions (S3)
+// --------------------------------------------------- policy (axes)
 
 #[tokio::test]
-async fn permissions_renders_the_four_values_and_the_two_explanations() {
-    let dir = unique_dir("permissions-report");
+async fn policy_bare_renders_the_daemons_screen_and_carries_nothing() {
+    let dir = unique_dir("policy-report");
     let seen = Arc::new(std::sync::Mutex::new(None));
     let responder: Responder = {
         let seen = seen.clone();
         Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "settings.set-policy");
             *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
-            success(request, permissions_defaults())
+            success(request, policy_defaults())
         })
     };
     let _server = serve(&dir, responder);
 
-    let text = execute(permissions_command(None, None, None, None), &dir)
+    let text = execute(Command::Policy { command: None }, &dir)
         .await
         .unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0][2..25].trim_end(), "Current mode");
-    assert_eq!(&lines[0][25..], "Workspace (default)");
-    assert_eq!(lines[1][2..25].trim_end(), "Auto-review timeout");
-    assert_eq!(&lines[1][25..], "15 seconds (default)");
-    assert_eq!(lines[2][2..25].trim_end(), "Approval timeout");
-    assert_eq!(&lines[2][25..], "120 seconds (default)");
-    assert_eq!(lines[3][2..25].trim_end(), "Auto-review model");
-    assert_eq!(&lines[3][25..], "(main model)");
+    assert_eq!(lines[0][2..25].trim_end(), "Sandbox mode");
+    assert_eq!(&lines[0][25..], "Workspace-write");
+    assert_eq!(&lines[1][25..], "On request");
+    assert_eq!(&lines[2][25..], "User");
     assert_eq!(
-        lines[4],
-        "\u{b7} Workspace paths run without prompts. Auto-review asks the selected model about actions outside the workspace."
+        lines[6],
+        "\u{b7} Set the account seed with: openbutler policy set --sandbox read-only"
     );
-    assert_eq!(
-        lines[5],
-        "\u{b7} Use `openbutler permissions full-access` to disable tool permission prompts."
-    );
-    assert_eq!(lines.len(), 6, "a bare call prints the two info lines only");
+    assert_eq!(lines.len(), 7);
     assert_eq!(
         seen.lock().unwrap().clone(),
         Some(with_identity(json!({}))),
@@ -533,28 +526,52 @@ async fn permissions_renders_the_four_values_and_the_two_explanations() {
 }
 
 #[tokio::test]
-async fn permissions_sends_every_flag_and_prints_the_success_lines() {
-    let dir = unique_dir("permissions-set");
+async fn policy_set_axes_writes_the_account_seed() {
+    let dir = unique_dir("policy-set-seed");
     let seen = Arc::new(std::sync::Mutex::new(None));
     let responder: Responder = {
         let seen = seen.clone();
         Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "runtime.save-policy");
+            *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+            success(request, json!({ "sentence": "Saved the account seed." }))
+        })
+    };
+    let _server = serve(&dir, responder);
+
+    let mut set = empty_policy_set();
+    set.sandbox = Some("read-only".to_owned());
+    set.approval_granular = vec!["rules=false".to_owned(), "mcp=false".to_owned()];
+    set.reviewer = Some("auto-review".to_owned());
+    let text = execute(policy_set_command(set), &dir).await.unwrap();
+    assert_eq!(text, "Saved the account seed.");
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({
+            "sandboxMode": "read-only",
+            "approvalPolicy": { "granular": {
+                "sandboxApproval": true, "rules": false, "mcp": false,
+                "requestPermissions": true, "skillScripts": true
+            } },
+            "approvalsReviewer": "auto-review"
+        })))
+    );
+}
+
+#[tokio::test]
+async fn policy_set_with_a_session_stamps_that_session() {
+    let dir = unique_dir("policy-set-session");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let responder: Responder = {
+        let seen = seen.clone();
+        Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "session.set-policy");
             *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
             success(
                 request,
                 json!({
                     "lines": [
-                        { "tone": "plain", "text": "  Current mode           Approve for me (Auto-review outside workspace)" },
-                        { "tone": "plain", "text": "  Auto-review timeout    45 seconds" },
-                        { "tone": "plain", "text": "  Approval timeout       30 seconds" },
-                        { "tone": "plain", "text": "  Auto-review model      mock/model-x" },
-                        { "tone": "info", "text": "Workspace paths run without prompts. Auto-review asks the selected model about actions outside the workspace." },
-                        { "tone": "info", "text": "Use `openbutler permissions full-access` to disable tool permission prompts." },
-                        { "tone": "success", "text": "Saved Approve for me (Auto-review outside workspace) mode." },
-                        { "tone": "success", "text": "Auto-review timeout set to 45 seconds." },
-                        { "tone": "success", "text": "Approval timeout set to 30 seconds." },
-                        { "tone": "success", "text": "Auto-review model set to mock/model-x." },
-                        { "tone": "info", "text": "Restart the host for the reviewer model to take effect: openbutler daemon restart" }
+                        { "tone": "success", "text": "Stamped ses-1: danger-full-access, never, user." }
                     ]
                 }),
             )
@@ -562,47 +579,69 @@ async fn permissions_sends_every_flag_and_prints_the_success_lines() {
     };
     let _server = serve(&dir, responder);
 
-    let text = execute(
-        permissions_command(
-            Some("auto-review"),
-            Some(45),
-            Some(30),
-            Some("mock/model-x"),
-        ),
-        &dir,
-    )
-    .await
-    .unwrap();
-    let lines: Vec<&str> = text.lines().collect();
+    let mut set = empty_policy_set();
+    set.session = Some("ses-1".to_owned());
+    set.sandbox = Some("danger-full-access".to_owned());
+    set.approval = Some("never".to_owned());
+    let text = execute(policy_set_command(set), &dir).await.unwrap();
+    assert_eq!(
+        text,
+        "\u{2714} Stamped ses-1: danger-full-access, never, user."
+    );
     assert_eq!(
         seen.lock().unwrap().clone(),
         Some(with_identity(json!({
-            "mode": "auto-review",
+            "sessionId": "ses-1",
+            "sandboxMode": "danger-full-access",
+            "approvalPolicy": "never"
+        })))
+    );
+}
+
+#[tokio::test]
+async fn policy_set_with_timeouts_writes_the_host_seed() {
+    let dir = unique_dir("policy-set-host");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let responder: Responder = {
+        let seen = seen.clone();
+        Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "settings.set-policy");
+            *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+            success(
+                request,
+                json!({
+                    "lines": [
+                        { "tone": "success", "text": "Auto-review timeout set to 45 seconds." },
+                        { "tone": "success", "text": "Review model set to mock/model-x." }
+                    ]
+                }),
+            )
+        })
+    };
+    let _server = serve(&dir, responder);
+
+    let mut set = empty_policy_set();
+    set.review_timeout = Some(45);
+    set.approval_timeout = Some(30);
+    set.review_model = Some("mock/model-x".to_owned());
+    let text = execute(policy_set_command(set), &dir).await.unwrap();
+    assert_eq!(
+        text,
+        "\u{2714} Auto-review timeout set to 45 seconds.\n\u{2714} Review model set to mock/model-x."
+    );
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({
             "reviewTimeoutSeconds": 45,
             "approvalTimeoutSeconds": 30,
             "reviewModel": "mock/model-x"
         })))
     );
-    assert_eq!(
-        &lines[0][25..],
-        "Approve for me (Auto-review outside workspace)"
-    );
-    assert_eq!(
-        lines[6],
-        "\u{2714} Saved Approve for me (Auto-review outside workspace) mode."
-    );
-    assert_eq!(lines[7], "\u{2714} Auto-review timeout set to 45 seconds.");
-    assert_eq!(lines[8], "\u{2714} Approval timeout set to 30 seconds.");
-    assert_eq!(lines[9], "\u{2714} Auto-review model set to mock/model-x.");
-    assert_eq!(
-        lines[10],
-        "\u{b7} Restart the host for the reviewer model to take effect: openbutler daemon restart"
-    );
 }
 
 #[tokio::test]
-async fn permissions_surfaces_the_daemons_refusal() {
-    let dir = unique_dir("permissions-refusal");
+async fn policy_surfaces_the_daemons_refusal() {
+    let dir = unique_dir("policy-refusal");
     let responder: Responder = Arc::new(|request: &DaemonRequest| DaemonResponse::Failure {
         version: DAEMON_PROTOCOL_VERSION,
         id: request.id.clone(),
@@ -611,13 +650,146 @@ async fn permissions_surfaces_the_daemons_refusal() {
     });
     let _server = serve(&dir, responder);
 
-    let error = execute(permissions_command(None, Some(4), None, None), &dir)
-        .await
-        .unwrap_err();
+    let mut set = empty_policy_set();
+    set.review_timeout = Some(4);
+    let error = execute(policy_set_command(set), &dir).await.unwrap_err();
     assert_eq!(
         error.to_string(),
         "--review-timeout must be a whole number of seconds between 5 and 600."
     );
+}
+
+// --------------------------------------------------- rules
+
+#[tokio::test]
+async fn rules_bare_lists_through_the_daemon_lines() {
+    let dir = unique_dir("rules-list");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let responder: Responder = {
+        let seen = seen.clone();
+        Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "rules.manage");
+            *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+            success(
+                request,
+                json!({
+                    "lines": [
+                        { "tone": "plain", "text": "rule-1  prompt  git status" }
+                    ]
+                }),
+            )
+        })
+    };
+    let _server = serve(&dir, responder);
+
+    let text = execute(Command::Rules { command: None }, &dir)
+        .await
+        .unwrap();
+    assert_eq!(text, "rule-1  prompt  git status");
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({ "command": "list" })))
+    );
+}
+
+#[tokio::test]
+async fn rules_add_sends_each_token_as_one_pattern_position() {
+    let dir = unique_dir("rules-add");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let responder: Responder = {
+        let seen = seen.clone();
+        Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "rules.manage");
+            *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+            success(request, json!({ "sentence": "Rule rule-1 added." }))
+        })
+    };
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Rules {
+            command: Some(RulesCommand::Add {
+                decision: "forbidden".to_owned(),
+                justification: Some("never force-push".to_owned()),
+                account: None,
+                tokens: vec!["git".to_owned(), "push".to_owned(), "-f".to_owned()],
+            }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "Rule rule-1 added.");
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(json!({
+            "command": "add",
+            "pattern": [["git"], ["push"], ["-f"]],
+            "decision": "forbidden",
+            "justification": "never force-push"
+        })))
+    );
+}
+
+#[tokio::test]
+async fn rules_remove_sends_the_rule_id() {
+    let dir = unique_dir("rules-remove");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let responder: Responder = {
+        let seen = seen.clone();
+        Arc::new(move |request: &DaemonRequest| {
+            assert_eq!(request.action, "rules.manage");
+            *seen.lock().unwrap() = Some(Value::Object(request.payload.clone()));
+            success(request, json!({ "sentence": "Rule rule-1 removed." }))
+        })
+    };
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Rules {
+            command: Some(RulesCommand::Remove {
+                rule_id: "rule-1".to_owned(),
+                account: None,
+            }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "Rule rule-1 removed.");
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        Some(with_identity(
+            json!({ "command": "remove", "ruleId": "rule-1" })
+        ))
+    );
+}
+
+#[tokio::test]
+async fn rules_list_records_answer_renders_the_stored_rows() {
+    let dir = unique_dir("rules-records");
+    let responder: Responder = Arc::new(|request: &DaemonRequest| {
+        assert_eq!(request.action, "rules.manage");
+        success(
+            request,
+            json!({
+                "rules": [
+                    { "id": "rule-1", "pattern": [["git"], ["status"]], "decision": "prompt" }
+                ]
+            }),
+        )
+    });
+    let _server = serve(&dir, responder);
+
+    let text = execute(
+        Command::Rules {
+            command: Some(RulesCommand::List { account: None }),
+        },
+        &dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "rule-1  prompt  git status");
 }
 // ------------------------------------------------------- events/actions (S3)
 

@@ -27,7 +27,7 @@ pub use app::main_entry;
 pub use args::{
     ActionsCommand, BackupCommand, ConfigCommand, DaemonCommand, DeviceCommand, EventsCommand,
     ExecutorCommand, KeysCommand, McpCommand, ModelsCommand, NotificationsCommand, OnOff,
-    ProvidersCommand, SessionsCommand, UserCommand,
+    PolicyCommand, ProvidersCommand, RulesCommand, SessionsCommand, UserCommand,
 };
 pub use args::{Cli, Command, VERSION_IDENTITY, identity};
 pub use dispatch::execute;

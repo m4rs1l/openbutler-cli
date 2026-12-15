@@ -94,7 +94,20 @@ pub fn main_entry() -> std::process::ExitCode {
                 session,
                 provider,
                 model,
+                sandbox,
+                approval,
+                approval_granular,
+                reviewer,
+                yolo,
             } => {
+                let axes = run::run_policy_axes(
+                    sandbox.as_deref(),
+                    approval.as_deref(),
+                    &approval_granular,
+                    reviewer.as_deref(),
+                    yolo,
+                )
+                .map_err(CliError::Answer)?;
                 let mut out = std::io::stdout();
                 let mut err = std::io::stderr();
                 run::run(
@@ -104,6 +117,9 @@ pub fn main_entry() -> std::process::ExitCode {
                         session_id: session,
                         provider_id: provider,
                         model_id: model,
+                        sandbox_mode: axes.sandbox_mode,
+                        approval_policy: axes.approval_policy,
+                        approvals_reviewer: axes.approvals_reviewer,
                         ..run::RunOptions::new(request)
                     },
                     &mut out,
