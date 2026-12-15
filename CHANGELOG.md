@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.28] - 2026-12-15
+
+### Added
+
+- Bare-surface workspace selection: `openbutler --workspace <path>`
+  binds that folder for fresh chats, `--workspace none` binds
+  nothing (the container default), and with no flag the surface
+  binds the directory it was launched from. `run --workspace none`
+  carries the same no-bind meaning.
+
+### Fixed
+
+- Approval prompts re-ask on empty or unrecognized answers instead
+  of silently denying; only an explicit n/no (or EOF) denies.
+
 ## [0.0.27] - 2026-12-14
 
 ### Added
