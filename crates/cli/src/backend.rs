@@ -32,6 +32,9 @@ pub struct ClientBackend {
     binding: String,
     queued: VecDeque<DaemonEvent>,
     origin_id: String,
+    /// The workspace fresh chats bind on this machine (the bare
+    /// surface's resolved `--workspace`); `None` binds nothing.
+    workspace_root: Option<String>,
 }
 
 impl ClientBackend {
@@ -43,7 +46,10 @@ impl ClientBackend {
     /// having no registration at all is a setup step the operator has not
     /// taken yet. Saying "is it running?" to someone who never registered a
     /// host sends them looking for a process they never had.
-    pub async fn connect(data_dir: &Path) -> Result<Self, ClientError> {
+    pub async fn connect(
+        data_dir: &Path,
+        workspace_root: Option<String>,
+    ) -> Result<Self, ClientError> {
         let registered =
             openbutler_client::remote::load_target(data_dir).is_ok_and(|stored| stored.is_some());
         match Client::connect(data_dir).await {
@@ -52,6 +58,7 @@ impl ClientBackend {
                 binding: String::new(),
                 queued: VecDeque::new(),
                 origin_id: crate::machine_id::machine_id(data_dir),
+                workspace_root,
             }),
             Err(ClientError::Unreachable { .. }) if !registered => Err(ClientError::Backend(
                 "This client has no host registered yet. Run `openbutler connect <address> <user>` \
@@ -77,6 +84,7 @@ impl ClientBackend {
             queued,
             binding: _,
             origin_id: _,
+            workspace_root: _,
         } = self;
         let response = client
             .call_with_events(request, |event| queued.push_back(event))
@@ -95,7 +103,11 @@ impl ClientBackend {
     /// The attach request: the chat vocabulary plus this machine's
     /// origin id, so a workspace selected here stamps this machine
     /// as its origin on the host.
-    fn attach_request(session: Option<&str>, origin_id: &str) -> DaemonRequest {
+    fn attach_request(
+        session: Option<&str>,
+        origin_id: &str,
+        workspace_root: Option<&str>,
+    ) -> DaemonRequest {
         let request = match session {
             Some(id) => DaemonRequest::new(Uuid::new_v4().to_string(), "attach")
                 .with("clientKind", json!("terminal"))
@@ -104,7 +116,14 @@ impl ClientBackend {
                 .with("clientKind", json!("terminal"))
                 .with("newChatSession", json!(true)),
         };
-        request.with("originId", json!(origin_id))
+        let request = request.with("originId", json!(origin_id));
+        // A fresh chat binds the surface's workspace (when one was
+        // resolved); a resumed chat never carries one — its bound
+        // workspace is the host's record.
+        match (session, workspace_root) {
+            (None, Some(root)) => request.with("workspaceRoot", json!(root)),
+            _ => request,
+        }
     }
 }
 
@@ -115,12 +134,14 @@ impl Backend for ClientBackend {
         // The host names the two ways to bind in one vocabulary: `chatSessionId`
         // resumes a chat, `newChatSession` starts one. Sending both would be a
         // request the host must guess about.
-        let request = Self::attach_request(session, &self.origin_id);
+        let request =
+            Self::attach_request(session, &self.origin_id, self.workspace_root.as_deref());
         let Self {
             client,
             queued,
             binding,
             origin_id: _,
+            workspace_root: _,
         } = self;
         let response = client
             .call_with_events(&request, |event| queued.push_back(event))
@@ -207,6 +228,7 @@ impl Backend for ClientBackend {
             queued,
             binding: _,
             origin_id: _,
+            workspace_root: _,
         } = self;
         let response = client
             .call_with_events(&request, |event| queued.push_back(event))
@@ -269,7 +291,7 @@ mod tests {
     async fn an_unregistered_client_is_told_to_register_first() {
         let dir =
             std::env::temp_dir().join(format!("openbutler-unregistered-{}", std::process::id()));
-        let refused = ClientBackend::connect(&dir)
+        let refused = ClientBackend::connect(&dir, None)
             .await
             .err()
             .expect("a directory with no host cannot connect");
@@ -303,11 +325,27 @@ mod tests {
 
     #[test]
     fn attach_request_carries_the_origin_id() {
-        let fresh = ClientBackend::attach_request(None, "machine-abc");
+        let fresh = ClientBackend::attach_request(None, "machine-abc", None);
         assert_eq!(fresh.payload.get("originId"), Some(&json!("machine-abc")));
         assert_eq!(fresh.payload.get("newChatSession"), Some(&json!(true)));
-        let resumed = ClientBackend::attach_request(Some("ses-1"), "machine-abc");
+        assert_eq!(fresh.payload.get("workspaceRoot"), None);
+        let resumed = ClientBackend::attach_request(Some("ses-1"), "machine-abc", None);
         assert_eq!(resumed.payload.get("originId"), Some(&json!("machine-abc")));
         assert_eq!(resumed.payload.get("chatSessionId"), Some(&json!("ses-1")));
+    }
+
+    /// A fresh chat carries the surface's resolved workspace; a
+    /// resumed chat never does (its bound workspace is the host's
+    /// record, and sending both would be a request to guess about).
+    #[test]
+    fn attach_request_binds_workspace_on_fresh_chats_only() {
+        let fresh = ClientBackend::attach_request(None, "machine-abc", Some("/work/proj"));
+        assert_eq!(
+            fresh.payload.get("workspaceRoot"),
+            Some(&json!("/work/proj"))
+        );
+        let resumed =
+            ClientBackend::attach_request(Some("ses-1"), "machine-abc", Some("/work/proj"));
+        assert_eq!(resumed.payload.get("workspaceRoot"), None);
     }
 }

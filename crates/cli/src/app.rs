@@ -46,6 +46,7 @@ pub fn main_entry() -> std::process::ExitCode {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
+    let _surface_workspace = surface_workspace(cli.workspace);
     let command = if cli.list_models {
         if cli.command.is_some() {
             eprintln!("openbutler: --list-models does not combine with a command.");
@@ -64,7 +65,7 @@ pub fn main_entry() -> std::process::ExitCode {
         // build, and every pipe, prints usage and stops.
         #[cfg(feature = "tui")]
         if std::io::stdout().is_terminal() {
-            return run_surface();
+            return run_surface(_surface_workspace);
         }
         // Unknown or missing verbs never become a prompt: usage only.
         let mut help = Vec::new();
@@ -138,11 +139,29 @@ pub fn main_entry() -> std::process::ExitCode {
 /// surface with no host is not a screen: there is nothing to show and nothing
 /// to say, so the refusal is one line on stderr and a non-zero exit, exactly
 /// like every other command that cannot reach its daemon.
+/// The bare surface's workspace resolution: an explicit path binds
+/// that folder on this machine, the reserved `none` binds nothing
+/// (the container default), and absent means the directory the
+/// surface was launched from. `run` keeps its explicit-only rule;
+/// this is the interactive surface's convenience default.
+fn surface_workspace(flag: Option<String>) -> Option<String> {
+    match flag {
+        Some(value) if value == "none" => None,
+        Some(path) => Some(crate::commands::run::absolute_string(std::path::Path::new(
+            &path,
+        ))),
+        None => std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.display().to_string()),
+    }
+}
+
 #[cfg(feature = "tui")]
-fn run_surface() -> std::process::ExitCode {
+fn run_surface(workspace_root: Option<String>) -> std::process::ExitCode {
     let data_dir = data_dir::data_dir();
-    let session = match openbutler_tui::session::Session::open(move || async move {
-        backend::ClientBackend::connect(&data_dir).await
+    let session = match openbutler_tui::session::Session::open(move || {
+        let workspace_root = workspace_root.clone();
+        async move { backend::ClientBackend::connect(&data_dir, workspace_root).await }
     }) {
         Ok(session) => session,
         Err(error) => {

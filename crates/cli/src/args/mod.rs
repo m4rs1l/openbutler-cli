@@ -42,6 +42,11 @@ pub struct Cli {
     /// One provider id (with `--list-models`).
     #[arg(long, value_name = "ID", requires = "list_models")]
     pub provider: Option<String>,
+    /// Workspace folder for the bare surface's fresh chats: a path
+    /// binds that folder on this machine, `none` binds nothing (the
+    /// container default). Absent: the current directory.
+    #[arg(long, value_name = "PATH|none")]
+    pub workspace: Option<String>,
 }
 
 /// The identity this client types about itself: exactly the string

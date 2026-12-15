@@ -121,7 +121,9 @@ pub enum Command {
         /// here through the local executor. The daemon stamps the
         /// workspace record with this path and this machine as its
         /// origin; the executor validates the folder where the files
-        /// live.
+        /// live. The reserved value `none` binds no workspace (the
+        /// container default); a folder literally named none stays
+        /// reachable as `./none` or by absolute path.
         #[arg(long, value_name = "PATH", conflicts_with = "session")]
         workspace: Option<String>,
         /// Continue this existing session instead of starting a new
