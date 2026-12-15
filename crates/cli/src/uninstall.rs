@@ -7,7 +7,7 @@
 //! without the owner asking: `--dry-run` reports and stops, and a terminal is
 //! required unless `--force` says the caller already decided.
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{CliError, ui};
@@ -324,7 +324,9 @@ fn confirm(purge: bool) -> Result<(), CliError> {
                     "Cancelled. Nothing was removed.".to_owned(),
                 ));
             }
-            _ => eprint!("Please answer y or n.\n"),
+            _ => {
+                let _ = writeln!(std::io::stderr(), "Please answer y or n.");
+            }
         }
     }
 }
