@@ -307,10 +307,11 @@ pub async fn uninstall(data_dir: &Path, purge: bool) -> Result<String, CliError>
     Ok(lines.join("\n"))
 }
 
-/// `openbutler daemon update` - one synchronized call: the host checks
-/// the release index now, stages a newer patch if there is one, applies
-/// it to itself and answers with its own sentence (the host-side pipeline
-/// chosen deliberately - the operator never reaches for a shell).
+/// `openbutler update` - one synchronized call: the host checks the
+/// signed manifest now, stages the whole newer set if there is one, hands
+/// the swap to its apply helper and answers with its own sentence (the
+/// host-side pipeline chosen deliberately - the operator never reaches
+/// for a shell; this client replaces no binary itself).
 pub async fn update(data_dir: &Path, ensure: &dyn EnsureDaemon) -> Result<String, CliError> {
     let result = ask_live(data_dir, "daemon.update", ensure).await?;
     sentence_of(result, "daemon.update")

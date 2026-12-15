@@ -192,7 +192,7 @@ pub enum Command {
         )]
         yolo: bool,
     },
-    /// Control the background host: start, status, stop, restart, run it in the foreground, update, or manage the sign-in startup.
+    /// Control the background host: start, status, stop, restart, run it in the foreground, or manage the sign-in startup.
     Daemon {
         #[command(subcommand)]
         command: Option<DaemonCommand>,
@@ -206,6 +206,9 @@ pub enum Command {
     Stop,
     /// Restart the background host (same as `openbutler daemon restart`).
     Restart,
+    /// Check for a newer product release, install the whole set (daemon,
+    /// CLI, executor) as one transaction, and restart the host.
+    Update,
     /// Remove the installed program; the data stays unless --purge.
     Uninstall {
         /// Remove the data directory too: memories, sessions, settings.
@@ -924,8 +927,6 @@ pub enum ExecutorCommand {
     Enable,
     /// Unregister the executor's sign-in entry on this machine.
     Disable,
-    /// Update the executor binary in place (checksum-verified).
-    Update,
 }
 
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -968,8 +969,6 @@ pub enum DaemonCommand {
         #[arg(long)]
         purge: bool,
     },
-    /// Check for a newer release, install it, and restart the host.
-    Update,
     /// Manage the daemon's per-account MCP servers.
     Mcp {
         #[command(subcommand)]

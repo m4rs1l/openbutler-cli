@@ -483,7 +483,7 @@ async fn daemon_run_reports_a_missing_executable() {
 }
 // ------------------------------------------------------ list-models (P4)
 
-/// `daemon update` follows the same rule the whole surface follows now:
+/// `openbutler update` follows the same rule the whole surface follows now:
 /// a registered host that is down is reported truthfully - the verb never
 /// starts a local host to cover for it (the copy `ask_live` used to keep).
 #[tokio::test]
@@ -498,14 +498,9 @@ async fn daemon_update_on_a_down_registered_host_reports_it() {
     };
     openbutler_client::remote::save(&dir, &target, &session).expect("store the backend");
 
-    let error = execute(
-        Command::Daemon {
-            command: Some(DaemonCommand::Update),
-        },
-        &dir,
-    )
-    .await
-    .expect_err("nothing listens on 127.0.0.1:1");
+    let error = execute(Command::Update, &dir)
+        .await
+        .expect_err("nothing listens on 127.0.0.1:1");
     let text = error.to_string();
     assert!(
         text.contains("is not answering"),

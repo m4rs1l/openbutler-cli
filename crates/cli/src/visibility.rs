@@ -38,7 +38,7 @@ pub fn required_capability(command: &str) -> Option<&'static str> {
         // daemon-side settings exposure, not this row.
         "sandbox" | "whoami" | "policy" | "rules" => Some("self"),
         "keys" => Some("keys.manage"),
-        "backup" | "stop" | "restart" | "uninstall" => Some("host.manage"),
+        "backup" | "stop" | "restart" | "uninstall" | "update" => Some("host.manage"),
         // The operational log, the ledgers and the audit chain.
         "log" | "audit" | "events" | "actions" => Some("logs.read"),
         // Host configuration and integrations (the providers add/remove
@@ -62,9 +62,7 @@ pub fn daemon_capability(sub: &str) -> Option<&'static str> {
         // own grantable key, held by admins and granted members.
         "mcp" => Some("mcp.manage"),
         "status" => Some("status.read"),
-        "stop" | "restart" | "run" | "start" | "enable" | "uninstall" | "update" => {
-            Some("host.manage")
-        }
+        "stop" | "restart" | "run" | "start" | "enable" | "uninstall" => Some("host.manage"),
         _ => None,
     }
 }
@@ -75,7 +73,7 @@ pub fn daemon_capability(sub: &str) -> Option<&'static str> {
 pub fn executor_capability(sub: &str) -> Option<&'static str> {
     match sub {
         "status" => Some("status.read"),
-        "start" | "stop" | "enable" | "disable" | "update" => Some("host.manage"),
+        "start" | "stop" | "enable" | "disable" => Some("host.manage"),
         _ => None,
     }
 }
