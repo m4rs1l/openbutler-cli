@@ -49,7 +49,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let mut session = Session::open(move || async move { ClientBackend::connect(&dir).await })?;
+    let mut session =
+        Session::open(move || async move { ClientBackend::connect(&dir, None).await })?;
     if noop {
         let until = Instant::now() + Duration::from_secs(4);
         while Instant::now() < until {
