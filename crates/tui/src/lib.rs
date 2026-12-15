@@ -87,7 +87,7 @@ mod tests {
             queued: 0,
             approval: Some(Approval {
                 id: "approval-7".to_owned(),
-                tool: "execute_command".to_owned(),
+                tool: "shell".to_owned(),
                 title: None,
                 command: Some("rm -rf build/".to_owned()),
                 input: None,
@@ -537,7 +537,7 @@ mod tests {
             Change::Append {
                 index: 1,
                 entry: Entry::Tool(Tool {
-                    name: "execute_command".to_owned(),
+                    name: "shell".to_owned(),
                     title: None,
                     command: Some("uname -srm".to_owned()),
                     output: "Linux 6.8.0 aarch64".to_owned(),
@@ -833,7 +833,7 @@ mod tests {
             Change::Append {
                 index: 0,
                 entry: Entry::Tool(Tool {
-                    name: "execute_command".to_owned(),
+                    name: "shell".to_owned(),
                     title: None,
                     command: Some("df -h".to_owned()),
                     output: "line one\nline two".to_owned(),
@@ -953,7 +953,7 @@ mod tests {
             Change::Append {
                 index: 1,
                 entry: Entry::Tool(Tool {
-                    name: "execute_command".to_owned(),
+                    name: "shell".to_owned(),
                     title: None,
                     command: Some("uname -srm && uptime".to_owned()),
                     output: "Linux 6.8.0-generic aarch64".to_owned(),

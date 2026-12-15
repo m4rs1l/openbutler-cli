@@ -119,7 +119,7 @@ async fn a_headless_run_never_answers_an_approval_and_the_host_times_out() {
         patch["pendingApproval"] = json!({
             "requestId": "call-1",
             "providerId": "host",
-            "name": "execute_command",
+            "name": "shell",
             "input": { "command": "echo hi" },
             "effect": {
                 "change": "execute",
@@ -249,7 +249,7 @@ async fn a_run_prints_only_the_answer_when_the_turn_uses_a_tool() {
                 append_event(vec![
                     serde_json::from_value(json!({
                         "kind": "tool", "at": 2, "turnId": "t",
-                        "tool": "execute_command", "running": false,
+                        "tool": "shell", "running": false,
                         "result": "/usr/bin/docker\nDocker version 29.8.2"
                     }))
                     .unwrap(),

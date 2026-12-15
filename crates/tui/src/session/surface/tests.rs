@@ -134,7 +134,7 @@ fn a_rewrite_replaces_the_entry_in_place() {
     collect(
         &mut surface,
         &snapshot(
-            r#"{"kind":"tool","tool":"execute_command","result":"running","running":true}"#,
+            r#"{"kind":"tool","tool":"shell","result":"running","running":true}"#,
             "",
         ),
     );
@@ -143,7 +143,7 @@ fn a_rewrite_replaces_the_entry_in_place() {
         &patch(
             &delta(
                 "",
-                r#"{"index":0,"entry":{"kind":"tool","tool":"execute_command","result":"ok","running":false,"durationMs":40}}"#,
+                r#"{"index":0,"entry":{"kind":"tool","tool":"shell","result":"ok","running":false,"durationMs":40}}"#,
                 "",
             ),
             RUN,
@@ -474,7 +474,7 @@ fn an_approval_carries_the_id_the_host_expects() {
     let event = frame(&format!(
         r#"{{"event":"patch","version":2,"patch":{{"session":{{{META}}},"runtime":{RUNTIME},
         "busy":true,"runningTurnId":"t-1",
-        "pendingApproval":{{"requestId":"req-1","providerId":"p","name":"execute_command",
+        "pendingApproval":{{"requestId":"req-1","providerId":"p","name":"shell",
           "input":{{"command":"rm -rf build/"}},"effect":{{"change":"delete","data":"local",
           "network":"none","reversible":"none","outbound":"none"}},"gateReason":"destructive command"}},
         "pendingApprovalId":"approval-7","pendingQuestion":null,"queuedMessageCount":2,
@@ -496,7 +496,7 @@ fn an_approval_carries_the_id_the_host_expects() {
         approval.id, "approval-7",
         "the host's id, not the request's"
     );
-    assert_eq!(approval.tool, "execute_command");
+    assert_eq!(approval.tool, "shell");
     assert_eq!(approval.command.as_deref(), Some("rm -rf build/"));
     assert_eq!(approval.reason.as_deref(), Some("destructive command"));
 }
@@ -543,7 +543,7 @@ fn every_entry_kind_reaches_the_screen() {
                {"kind":"divider","text":"turn 2"},
                {"kind":"reasoning","text":"thinking","durationMs":1200},
                {"kind":"compaction","status":"done","beforeTokens":90000,"afterTokens":12000},
-               {"kind":"tool","tool":"execute_command","command":"ls","result":"a b","running":false,"preparing":false,"durationMs":40}"#,
+               {"kind":"tool","tool":"shell","command":"ls","result":"a b","running":false,"preparing":false,"durationMs":40}"#,
             "",
         ),
     );
@@ -584,7 +584,7 @@ fn every_entry_kind_reaches_the_screen() {
     );
     match &list[6].entry {
         Entry::Tool(tool) => {
-            assert_eq!(tool.name, "execute_command");
+            assert_eq!(tool.name, "shell");
             assert_eq!(tool.command.as_deref(), Some("ls"));
             assert_eq!(tool.output, "a b");
         }
@@ -600,7 +600,7 @@ fn a_preparing_tool_is_not_a_finished_one() {
     let changes = collect(
         &mut surface,
         &snapshot(
-            r#"{"kind":"tool","tool":"execute_command","result":"","preparing":true}"#,
+            r#"{"kind":"tool","tool":"shell","result":"","preparing":true}"#,
             "",
         ),
     );
