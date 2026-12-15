@@ -64,7 +64,7 @@ impl RunOptions {
 /// attach contract requires. Resolution is lexical only (join
 /// against the current directory) — whether the folder exists is
 /// the executor's call where the files live, never the client's.
-fn absolute_string(path: &Path) -> String {
+pub(crate) fn absolute_string(path: &Path) -> String {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -97,7 +97,14 @@ pub async fn run(
         attach_fields.push(("chatSessionId", json!(session_id)));
     } else {
         attach_fields.push(("newChatSession", json!(true)));
-        if let Some(root) = &options.workspace_root {
+        // `none` is the reserved no-bind spelling (the container
+        // default); a folder literally named none stays reachable
+        // as ./none or by absolute path.
+        if let Some(root) = options
+            .workspace_root
+            .as_ref()
+            .filter(|root| root.as_os_str() != "none")
+        {
             attach_fields.push(("workspaceRoot", json!(absolute_string(root))));
         }
         // The explicit pair rides a fresh chat only; each half is
@@ -270,15 +277,26 @@ fn prompt_approval(request: &ToolCallRequest, err: &mut dyn Write) -> Option<boo
         );
         return None;
     }
-    let _ = writeln!(err, "The tool call needs approval: {}", request.name);
-    let _ = write!(err, "Allow? [y/N] ");
-    let _ = err.flush();
-    let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() {
-        return Some(false);
+    // Only an explicit y/yes or n/no decides; an empty or
+    // unrecognized line asks again instead of silently denying.
+    // EOF (read_line Ok(0)) still denies, as does a terminal error.
+    loop {
+        let _ = writeln!(err, "The tool call needs approval: {}", request.name);
+        let _ = write!(err, "Allow? [y/N] ");
+        let _ = err.flush();
+        let mut line = String::new();
+        match std::io::stdin().read_line(&mut line) {
+            Ok(0) | Err(_) => return Some(false),
+            Ok(_) => {}
+        }
+        match line.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return Some(true),
+            "n" | "no" => return Some(false),
+            _ => {
+                let _ = writeln!(err, "Please answer y or n.");
+            }
+        }
     }
-    let answer = line.trim();
-    Some(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 /// Asks a question on a terminal; an empty line dismisses it (the

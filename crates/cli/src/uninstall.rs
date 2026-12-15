@@ -303,18 +303,29 @@ fn confirm(purge: bool) -> Result<(), CliError> {
     } else {
         "Remove the program? Your data is kept. [y/N] "
     };
-    eprint!("{question}");
-    let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|error| CliError::Answer(error.to_string()))?;
-    let answer = answer.trim().to_lowercase();
-    if answer == "y" || answer == "yes" {
-        Ok(())
-    } else {
-        Err(CliError::Answer(
-            "Cancelled. Nothing was removed.".to_owned(),
-        ))
+    // Only an explicit y/yes proceeds; n/no or EOF cancels, and
+    // anything else asks again instead of silently cancelling.
+    loop {
+        eprint!("{question}");
+        let mut answer = String::new();
+        match std::io::stdin().read_line(&mut answer) {
+            Ok(0) => {
+                return Err(CliError::Answer(
+                    "Cancelled. Nothing was removed.".to_owned(),
+                ));
+            }
+            Ok(_) => {}
+            Err(error) => return Err(CliError::Answer(error.to_string())),
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return Ok(()),
+            "n" | "no" => {
+                return Err(CliError::Answer(
+                    "Cancelled. Nothing was removed.".to_owned(),
+                ));
+            }
+            _ => eprint!("Please answer y or n.\n"),
+        }
     }
 }
 

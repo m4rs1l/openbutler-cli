@@ -36,11 +36,18 @@ pub fn ask_keys<T: Term + ?Sized>(term: &mut T, owner: &str) -> Option<Vec<Strin
     }
 }
 
-/// A yes/no line; the source's `confirm` default is false.
+/// A yes/no line; the source's `confirm` default is false. An
+/// empty or unrecognized answer asks again instead of silently
+/// denying; EOF (no line) keeps the default through `None`.
 pub fn confirm<T: Term + ?Sized>(term: &mut T, message: &str) -> Option<bool> {
-    let answer = term.read_line(&format!("{message} [y/N]: "))?;
-    let answer = answer.trim();
-    Some(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
+    loop {
+        let answer = term.read_line(&format!("{message} [y/N]: "))?;
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return Some(true),
+            "n" | "no" => return Some(false),
+            _ => term.write("Please answer y or n."),
+        }
+    }
 }
 
 /// The last four characters (the source's `slice(-4)`; API keys are
